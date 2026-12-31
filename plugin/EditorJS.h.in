@@ -1,0 +1,2 @@
+#pragma once
+static constexpr char editorSource[] = R"texeljs(@EDITOR_SOURCE@)texeljs";

@@ -1,0 +1,44 @@
+{
+  "name": "@vaportown/texel",
+  "version": "0.1.0",
+  "description": "Fit a playable neural synthesizer to a sound. Render stereo in Node, Web Audio, or a VST3 host.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://tune.build/texel",
+  "repository": "github:vaportown/texel",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "texel": "./cli.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "import": "./index.mjs"
+    },
+    "./editor": "./web/editor.js",
+    "./worker": "./src/texel-worker.js",
+    "./worklet": "./src/texel-worklet.js"
+  },
+  "files": [
+    "index.mjs",
+    "index.d.mts",
+    "cli.mjs",
+    "src/",
+    "web/editor.js",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "sh tools/wasm.sh",
+    "build:editor": "node tools/standalone.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:core": "sh tools/test-core.sh",
+    "test:browser": "node tools/standalone.mjs && node test/browser.mjs",
+    "test:package": "node tools/test-package.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.65.1"
+  }
+}
