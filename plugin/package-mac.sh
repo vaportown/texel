@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 set -euo pipefail
+fail() { echo "$1" >&2; exit 1; }
 mode=${1:-}
 case "$mode" in
   --local) suffix=-local ;;
@@ -8,9 +9,9 @@ case "$mode" in
     : "${APPLE_DEVELOPER_ID:?Set the Developer ID Application identity.}"
     : "${APPLE_INSTALLER_ID:?Set the Developer ID Installer identity.}"
     : "${NOTARY_PROFILE:?Set the saved notarytool profile name.}"
-    [[ $APPLE_DEVELOPER_ID == "Developer ID Application:"* ]]
-    [[ $APPLE_INSTALLER_ID == "Developer ID Installer:"* ]]
-    [[ ${APPLE_DEVELOPER_ID#*:} == "${APPLE_INSTALLER_ID#*:}" ]]
+    [[ $APPLE_DEVELOPER_ID == "Developer ID Application:"* ]] || fail 'Expected a Developer ID Application identity.'
+    [[ $APPLE_INSTALLER_ID == "Developer ID Installer:"* ]] || fail 'Expected a Developer ID Installer identity.'
+    [[ ${APPLE_DEVELOPER_ID#*:} == "${APPLE_INSTALLER_ID#*:}" ]] || fail 'Choose Application and Installer identities from the same team.'
     suffix= ;;
   *) echo "Usage: bash plugin/package-mac.sh --local|--release [build-directory]" >&2; exit 2 ;;
 esac
@@ -20,7 +21,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$(cd "${2:-$here/../build/vst3}" && pwd)
 source_bundle="$out/VST3/Release/Texel.vst3"
 codesign --verify --strict --all-architectures "$source_bundle"
-[[ -z $(find "$source_bundle" -type l -print -quit) ]]
+[[ -z $(find "$source_bundle" -type l -print -quit) ]] || fail 'Expected a bundle without symlinks.'
 stage=$(mktemp -d "$out/texel-package.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/root"
@@ -30,13 +31,13 @@ chmod -R u+rwX,go+rX "$bundle"
 
 plist="$bundle/Contents/Info.plist"
 version=$(plutil -extract CFBundleShortVersionString raw "$plist")
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-[[ $(plutil -extract CFBundlePackageType raw "$plist") == BNDL ]]
-[[ $(plutil -extract CFBundleIdentifier raw "$plist") == build.tune.texel ]]
-[[ $(plutil -extract LSMinimumSystemVersion raw "$plist") == 13.0 ]]
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Expected a three-part version.'
+[[ $(plutil -extract CFBundlePackageType raw "$plist") == BNDL ]] || fail 'Expected a bundle.'
+[[ $(plutil -extract CFBundleIdentifier raw "$plist") == build.tune.texel ]] || fail 'Unexpected plug-in identifier.'
+[[ $(plutil -extract LSMinimumSystemVersion raw "$plist") == 13.0 ]] || fail 'Expected macOS 13 as the minimum system.'
 archs=$(lipo -archs "$bundle/Contents/MacOS/Texel")
-[[ $archs == "x86_64 arm64" || $archs == "arm64 x86_64" ]]
-[[ $(xcrun vtool -show-build "$bundle/Contents/MacOS/Texel" | grep -c 'minos 13\.0$') == 2 ]]
+[[ $archs == "x86_64 arm64" || $archs == "arm64 x86_64" ]] || fail 'Expected a universal arm64 and x86_64 plug-in.'
+[[ $(xcrun vtool -show-build "$bundle/Contents/MacOS/Texel" | grep -c 'minos 13\.0$') == 2 ]] || fail 'Expected both slices to target macOS 13.'
 resources="$bundle/Contents/Resources"
 cmp "$resources/Texel-LICENSE.txt" "$here/../LICENSE"
 cmp "$resources/Steinberg-LICENSE.txt" "$out/Steinberg-LICENSE.txt"
@@ -75,7 +76,7 @@ pkgbuild "${args[@]}" "$pkg"
 pkgutil --expand-full "$pkg" "$stage/expanded"
 grep -Fq 'install-location="/Library/Audio/Plug-Ins/VST3"' "$stage/expanded/PackageInfo"
 grep -Fq 'relocatable="false"' "$stage/expanded/PackageInfo"
-[[ ! -e "$stage/expanded/Scripts" ]]
+[[ ! -e "$stage/expanded/Scripts" ]] || fail 'Installer scripts are unexpected.'
 installed="$stage/expanded/Payload/Texel.vst3"
 diff -qr "$bundle" "$installed"
 codesign --verify --strict --all-architectures "$installed"
@@ -92,7 +93,7 @@ if [[ $mode == --release ]]; then
   request=$(plutil -extract id raw "$receipt/request.plist")
   xcrun notarytool wait "$request" --keychain-profile "$NOTARY_PROFILE" \
     --timeout 30m --output-format plist >"$receipt/result.plist"
-  [[ $(plutil -extract status raw "$receipt/result.plist") == Accepted ]]
+  [[ $(plutil -extract status raw "$receipt/result.plist") == Accepted ]] || fail 'Apple did not accept the installer.'
   xcrun stapler staple "$candidate"
   xcrun stapler validate "$candidate"
   spctl --assess --type install --verbose=4 "$candidate"

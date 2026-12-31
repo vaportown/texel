@@ -96,6 +96,8 @@ npm run test:browser
 
 The [plug-in build guide](plugin/README.md) covers the pinned Steinberg SDK, validation, host tests, and Mac packaging. To publish a release from a clean main checkout, maintainers run `bash tools/release.sh --check` and `bash tools/release.sh --publish` with a GitHub CLI login that can read repository settings. GitHub Actions rebuilds the candidate, checks the uploaded digests, and publishes the immutable release.
 
+If publication stops after the tag is created, leave the tag in place. Compare the draft assets to the workflow’s SHA256SUMS and check that the tag names the exact tested commit. Recover a matching draft by publishing it and verifying it with `gh release verify`. If the bytes or source differ, leave the draft unpublished, investigate, and choose a fresh version.
+
 ## License
 
 [MIT](LICENSE). The plug-in bundle also carries the [Steinberg VST3 SDK](https://github.com/steinbergmedia/vst3sdk) license.

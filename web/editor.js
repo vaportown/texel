@@ -182,14 +182,21 @@
       })
       this.onBlur = () => this.stopKeys()
       this.onKey = e => {
+        // Release the physical key even if modifiers changed its glyph.
+        if (e.type === 'keyup') {
+          if (this.held.has(e.code)) {
+            this.up(e.code)
+            e.preventDefault()
+          }
+          return
+        }
         const target = e.composedPath()[0]
-        if (e.type === 'keydown' && (e.ctrlKey || e.altKey || e.metaKey || e.repeat ||
+        if (e.ctrlKey || e.altKey || e.metaKey || e.repeat ||
           target.isContentEditable || target.matches?.('textarea,select') ||
-          (target.matches?.('input') && !this.shadowRoot.contains(target)))) return
+          (target.matches?.('input') && !this.shadowRoot.contains(target))) return
         const i = shortcuts.indexOf(e.key.toUpperCase())
         if (i < 0 || e.key.length !== 1 || i + this.base > 127) return
-        if (e.type === 'keydown') this.down(e.code, this.base + i)
-        else this.up(e.code)
+        this.down(e.code, this.base + i)
         e.preventDefault()
       }
       this.bank.onchange = () => this.choose(Number(this.bank.value))

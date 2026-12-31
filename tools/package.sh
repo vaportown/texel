@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: MIT
 # Stage a candidate from the validated Linux build in a fresh checkout.
 set -euo pipefail
+fail() { echo "$1" >&2; exit 1; }
 cd "$(dirname "$0")/.."
 version=$(node -p 'require("./package.json").version')
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-[[ $(uname -sm) == 'Linux x86_64' ]]
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Expected a three-part version.'
+[[ $(uname -sm) == 'Linux x86_64' ]] || fail 'This build requires Linux on x86_64.'
 grep -Fxq "project(Texel VERSION $version LANGUAGES C CXX)" plugin/CMakeLists.txt
 bundle="$PWD/build/vst3/VST3/Release/Texel.vst3"
-[[ -f "$bundle/Contents/x86_64-linux/Texel.so" && -z $(find "$bundle" -type l -print -quit) ]]
+[[ -f "$bundle/Contents/x86_64-linux/Texel.so" && -z $(find "$bundle" -type l -print -quit) ]] || fail 'Expected an x86_64 plug-in bundle without symlinks.'
 mkdir -p dist
 out="$PWD/dist/release"
 mkdir "$out"

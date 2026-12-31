@@ -74,6 +74,23 @@ for (const type of [chromium, webkit]) {
     if (process.env.SHOTS) {
       await page.locator('texel-editor').screenshot({path: process.env.SHOTS + '/' + type.name() + '-panel.png'})
     }
+    // A modifier can change the glyph between key-down and key-up.
+    const held = await page.evaluate(() => {
+      const editor = document.querySelector('texel-editor')
+      const events = []
+      const record = e => {
+        events.push(e.detail.slice(0,2))
+        e.stopImmediatePropagation()
+      }
+      editor.addEventListener('texel-change', record, true)
+      for (const [code, key, shifted] of [['Semicolon',';',':'], ['KeyA','a','å']]) {
+        window.dispatchEvent(new KeyboardEvent('keydown', {code, key}))
+        window.dispatchEvent(new KeyboardEvent('keyup', {code, key:shifted, shiftKey:true}))
+      }
+      editor.removeEventListener('texel-change', record, true)
+      return {events, count:editor.held.size}
+    })
+    assert.deepEqual(held, {events:[[9,76],[10,76],[9,60],[10,60]], count:0})
     await page.locator('#file').setInputFiles(file)
     await page.waitForFunction(() => /Fitted/.test(document.querySelector('#status').textContent) ||
       document.querySelector('#status').hasAttribute('data-error'))

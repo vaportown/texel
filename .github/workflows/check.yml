@@ -39,6 +39,8 @@ jobs:
         run: |
           npm test
           npm run test:core
+      - name: Test release guards with a fake forge
+        run: bash test/release.sh
       - name: Run the standalone instrument without network access
         if: runner.os == 'macOS'
         run: |
