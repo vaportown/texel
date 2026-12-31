@@ -1,0 +1,8 @@
+/build/
+/dist/
+/node_modules/
+*.vstpreset
+*.wav
+*.f32
+*.pkg
+.DS_Store
