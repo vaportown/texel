@@ -3,7 +3,7 @@
 #include "public.sdk/source/main/pluginfactory_constexpr.h"
 #include "pluginterfaces/base/ustring.h"
 #include "pluginterfaces/vst/ivstevents.h"
-#include "Automation.h"
+#include "Expression.h"
 #include "Panel.h"
 #include "State.h"
 #include <string_view>
@@ -56,20 +56,46 @@ public:
     double toNormalized(double x) const override { return .25 * std::log2(std::clamp(x, .25, 4.)) + .5; }
 };
 
-class Instrument final : public SingleComponentEffect, public Controls {
+// Normalized automation stays linear in the host. Labels and text entry
+// follow the same musical intervals and times as the renderer.
+class Scaled final : public RangeParameter {
+    int exponent;
+public:
+    Scaled(int id, const TChar* name, const TChar* unit, double low, double high,
+           int power = 0, int precision = 3)
+        : RangeParameter(name, id, unit, low, high, low), exponent(power) {
+        getInfo().defaultNormalizedValue = Initial[id];
+        setNormalized(Initial[id]);
+        setPrecision(precision);
+    }
+    double toPlain(double n) const override {
+        if (!exponent) return getMin()*std::exp2(n * std::log2(getMax()/getMin()));
+        return getMin() + (getMax()-getMin()) * std::pow(n, exponent);
+    }
+    double toNormalized(double x) const override {
+        x = std::clamp(x, getMin(), getMax());
+        if (!exponent) return std::log2(x/getMin()) / std::log2(getMax()/getMin());
+        return std::pow((x-getMin())/(getMax()-getMin()), 1./exponent);
+    }
+};
+
+class Instrument final : public SingleComponentEffect, public Controls, public MusicalInput {
     // Only the UI thread reads the selected patch, including for serialization.
     Selection selected{};
+    StateBuffer stateBuffer{};
     int bank = 0;
     PatchMailbox mailbox;
-    std::atomic<Tagged> visible[Parameters]{};
+    std::atomic<Tagged> visible[HostParameters]{};
     std::atomic<Tagged> edits[Parameters]{};
     std::atomic<unsigned> audition[4]{};
+    static_assert(std::atomic<float>::is_always_lock_free);
+    std::atomic<float> strikes[128]{};
     std::atomic<int> playing{-1};
 
     // Only the audio thread touches this state during processing.
-    Engine engine{};
+    Engine engine;
     uint32_t generation = 0;
-    float values[Parameters]{};
+    float values[HostParameters]{};
     unsigned keys[4]{};
     int lastKey = -1;
 
@@ -81,12 +107,27 @@ class Instrument final : public SingleComponentEffect, public Controls {
             edits[i].store(0);
             setParamNormalized(i, p.params[i]);
         }
+        for (int i = Parameters; i < HostParameters; ++i) setParamNormalized(i, initial(i));
         releaseKeys();
         mailbox.publish(selected);
     }
 
+    bool loadFactory(int index) {
+        if (index < 0 || index >= FactoryCount) return false;
+        const auto& program = programs[index];
+        Patch patch{};
+        if (!decode(patch, program.bytes(), program.size, &selected.detail)) return false;
+        load(patch, index);
+        return true;
+    }
+
     void resetVoices() {
         engine.reset(processSetup.sampleRate);
+        for (int i = Parameters; i < HostParameters; ++i) {
+            values[i] = initial(i);
+            auto old = visible[i].load();
+            if ((old >> 32) == generation) visible[i].compare_exchange_strong(old, tag(generation, values[i]));
+        }
         lastKey = -1;
         playing.store(-1);
         for (auto& mask : keys) mask = 0;
@@ -95,14 +136,23 @@ class Instrument final : public SingleComponentEffect, public Controls {
     void apply(int id, float v) {
         if (v == values[id]) return;
         values[id] = v;
-        engine.set(id, v);
+        switch (id) {
+            case PitchBend: engine.bend(4*v - 2); break;
+            case ModWheel: engine.wheel(v); break;
+            case Damper: engine.pedal(v >= .5f); break;
+            case Aftertouch: engine.pressure(v); break;
+            default: engine.set(id, v);
+        }
     }
 
     void startBlock() {
         if (const auto* incoming = mailbox.take()) {
             generation = incoming->generation;
-            engine.setPatch(incoming->patch);
+            // The mailbox keeps the reader slot immutable until the next
+            // successful take. No allocation or state copy on this thread.
+            engine.setPatch(incoming->patch, &incoming->detail);
             std::copy_n(incoming->patch.params, Parameters, values);
+            for (int i = Parameters; i < HostParameters; ++i) values[i] = initial(i);
             for (auto& mask : keys) mask = 0;
             lastKey = -1;
         }
@@ -123,7 +173,7 @@ class Instrument final : public SingleComponentEffect, public Controls {
                 const int key = int(word) * 32 + bit;
                 const int id = 0x40000000 + key;
                 if (down & (1u << bit)) {
-                    engine.on(key, .85f, id);
+                    engine.on(key, strikes[key].load(), id);
                     lastKey = key;
                 } else engine.off(key, id);
             }
@@ -136,9 +186,17 @@ class Instrument final : public SingleComponentEffect, public Controls {
             const auto& n = e.noteOn;
             if (n.pitch < 0 || n.pitch > 127 || !std::isfinite(n.velocity)) return;
             if (n.velocity > 0) {
-                engine.on(n.pitch, std::min(n.velocity, 1.f), n.noteId);
+                engine.on(n.pitch, std::min(n.velocity, 1.f), n.noteId, n.tuning * .01f);
                 lastKey = n.pitch;
             } else if (n.velocity == 0) engine.off(n.pitch, n.noteId);
+        } else if (e.type == Event::kPolyPressureEvent) {
+            const auto& n = e.polyPressure;
+            if (n.pitch >= 0 && n.pitch <= 127) engine.pressure(n.pressure, n.noteId, n.pitch);
+        } else if (e.type == Event::kNoteExpressionValueEvent) {
+            const auto& x = e.noteExpressionValue;
+            if (x.noteId < 0 || !(x.value >= 0 && x.value <= 1)) return;
+            if (x.typeId == kTuningTypeID) engine.bend(float((x.value-.5)*240), x.noteId);
+            if (x.typeId == kExpressionTypeID) engine.pressure(float(x.value), x.noteId);
         } else if (e.type == Event::kNoteOffEvent) {
             const auto& n = e.noteOff;
             if (n.pitch >= 0 && n.pitch <= 127) engine.off(n.pitch, n.noteId);
@@ -148,7 +206,7 @@ class Instrument final : public SingleComponentEffect, public Controls {
     Display display() override {
         const auto& p = selected.patch;
         Display d{selected.generation, p.name, p.envelope, p.root, p.duration,
-                  bank, playing.load(), {}};
+                  bank, playing.load(), &selected.detail, {}};
         for (int i = 0; i < Parameters; ++i) d.values[i] = float(getParamNormalized(i));
         return d;
     }
@@ -165,15 +223,17 @@ class Instrument final : public SingleComponentEffect, public Controls {
     }
 
     void select(int index) override {
-        load(factory(index), index);
+        if (!loadFactory(index)) return;
         setDirty(true);
         if (auto* handler = getComponentHandler()) handler->restartComponent(kParamValuesChanged);
     }
 
-    void preview(int key, bool down) override {
+    void preview(int key, float velocity) override {
         const unsigned bit = 1u << (key % 32);
-        if (down) audition[key / 32].fetch_or(bit);
-        else audition[key / 32].fetch_and(~bit);
+        if (velocity > 0) {
+            strikes[key].store(velocity);
+            audition[key / 32].fetch_or(bit);
+        } else audition[key / 32].fetch_and(~bit);
     }
 
     void releaseKeys() override {
@@ -188,6 +248,12 @@ class Instrument final : public SingleComponentEffect, public Controls {
 #endif
 
 public:
+    DEFINE_INTERFACES
+        DEF_INTERFACE(IMidiMapping)
+        DEF_INTERFACE(INoteExpressionController)
+    END_DEFINE_INTERFACES(SingleComponentEffect)
+    REFCOUNT_METHODS(SingleComponentEffect)
+
     static FUnknown* create(void*) { return static_cast<IComponent*>(new Instrument); }
 
     tresult PLUGIN_API initialize(FUnknown* host) override {
@@ -197,7 +263,7 @@ public:
         addAudioOutput(STR16("Stereo"), SpeakerArr::kStereo);
         auto range = [this](int id, const TChar* title, const TChar* units, int low, int high) {
             auto* p = new RangeParameter(title, id, units, low, high,
-                                         low + Initial[id] * float(high - low));
+                                         low + initial(id) * float(high - low));
             p->setPrecision(1);
             parameters.addParameter(p);
         };
@@ -211,8 +277,40 @@ public:
         auto* modes = new StringListParameter(STR16("Mode"), Mode);
         for (auto label : {STR16("Hit"), STR16("Note"), STR16("Texture")}) modes->appendString(label);
         parameters.addParameter(modes);
-        load(factory(0), 0);
-        return kResultOk;
+        auto percent = [&](int id, const TChar* title) { range(id, title, STR16("%"), 0, 100); };
+        parameters.addParameter(new Scaled(Attack, STR16("Attack"), STR16("s"), 0, 12, 3));
+        parameters.addParameter(new Scaled(Decay, STR16("Decay"), STR16("s"), .004, 12.004, 3));
+        percent(SustainLevel, STR16("Sustain"));
+        parameters.addParameter(new Scaled(Release, STR16("Release"), STR16("x"), 1./64, 64));
+        parameters.addParameter(new Scaled(Cutoff, STR16("Cutoff"), STR16("Hz"), 20, 20480, 0, 1));
+        percent(Resonance, STR16("Resonance"));
+        parameters.addParameter(new Scaled(Drive, STR16("Drive"), STR16("dB"), 0, 20*std::log10(8.), 1, 1));
+        parameters.addParameter(new Scaled(Rate, STR16("Rate"), STR16("Hz"), .025, 25.6));
+        parameters.addParameter(new Scaled(Vibrato, STR16("Vibrato"), STR16("ct"), 0, 200, 2, 1));
+        percent(Tremolo, STR16("Tremolo"));
+        percent(Autopan, STR16("Auto pan"));
+        range(Sweep, STR16("Sweep"), STR16("oct"), 0, 6);
+        parameters.addParameter(new Scaled(Glide, STR16("Glide"), STR16("s"), 0, 2, 2));
+        percent(Neural, STR16("Neural"));
+        percent(Chorus, STR16("Chorus"));
+        parameters.addParameter(new Scaled(Delay, STR16("Delay"), STR16("ms"), 15, 960, 0, 1));
+        percent(Feedback, STR16("Feedback"));
+        percent(Echo, STR16("Echo"));
+        parameters.addParameter(new Scaled(Size, STR16("Size"), STR16("s"), .4, 12.8));
+        percent(Damping, STR16("Damping"));
+        percent(Space, STR16("Space"));
+        parameters.addParameter(new Scaled(Sensitivity, STR16("Velocity"), nullptr, 0, 4, 2, 2));
+        percent(Touch, STR16("Touch"));
+        percent(KeyTime, STR16("Key speed"));
+        percent(KeyPan, STR16("Key pan"));
+        parameters.addParameter(new RangeParameter(STR16("Loop"), Loop, nullptr, 0, 1, 1, 1));
+        percent(Taper, STR16("Taper"));
+        range(Drift, STR16("Drift"), STR16("ct"), 0, 25);
+        range(PitchBend, STR16("Pitch bend"), STR16("st"), -2, 2);
+        percent(ModWheel, STR16("Mod wheel"));
+        parameters.addParameter(new RangeParameter(STR16("Damper"), Damper, nullptr, 0, 1, 0, 1));
+        percent(Aftertouch, STR16("Aftertouch"));
+        return loadFactory(0) ? kResultOk : kResultFalse;
     }
 
     tresult PLUGIN_API setBusArrangements(SpeakerArrangement*, int32 ins,
@@ -240,16 +338,16 @@ public:
     }
 
     uint32 PLUGIN_API getTailSamples() override {
-        // Include the last decoder frame of an eight-second hit at 4x time.
-        return uint32(std::ceil(32.01 * processSetup.sampleRate));
+        // Allow a 30-second one-shot at 4x, then the delay and room decay.
+        return uint32(std::ceil(195 * processSetup.sampleRate));
     }
 
     ParamValue PLUGIN_API getParamNormalized(ParamID id) override {
-        return id < Parameters ? valueOf(visible[id].load()) : 0;
+        return id < HostParameters ? valueOf(visible[id].load()) : 0;
     }
 
     tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue v) override {
-        if (id >= Parameters || !std::isfinite(v)) return kInvalidArgument;
+        if (id >= HostParameters || !std::isfinite(v)) return kInvalidArgument;
         const float x = normalized(int(id), v);
         visible[id].store(tag(selected.generation, x));
         return SingleComponentEffect::setParamNormalized(id, x);
@@ -258,17 +356,16 @@ public:
     tresult PLUGIN_API getState(IBStream* stream) override {
         auto patch = selected.patch;
         for (int i = 0; i < Parameters; ++i) patch.params[i] = float(getParamNormalized(i));
-        Bytes output{};
-        encode(patch, output.data());
-        return transfer(stream, output, true) ? kResultOk : kResultFalse;
+        const auto size = encode(patch, stateBuffer.data(), stateBuffer.size(), &selected.detail);
+        if (!size) return kResultFalse;
+        return transfer(stream, stateBuffer.data(), int32(size), true) ? kResultOk : kResultFalse;
     }
 
     tresult PLUGIN_API setState(IBStream* stream) override {
-        Bytes input{};
+        const auto size = readState(stream, stateBuffer);
         Patch patch{};
-        if (!transfer(stream, input, false) || !decode(patch, input.data(), PatchBytes))
-            return kResultFalse;
-        load(patch, factoryIndex(patch));
+        if (!size || !decode(patch, stateBuffer.data(), size, &selected.detail)) return kResultFalse;
+        load(patch, factoryIndex(stateBuffer.data(), size));
         return kResultOk;
     }
 
@@ -287,15 +384,15 @@ public:
                        !data.outputs[0].channelBuffers32[1])) return kInvalidArgument;
 
         startBlock();
-        Curve curves[Parameters];
-        Tagged before[Parameters]{};
+        Curve curves[HostParameters];
+        Tagged before[HostParameters]{};
         if (auto* changes = data.inputParameterChanges) {
             const int count = changes->getParameterCount();
             for (int i = 0; i < count; ++i) {
                 auto* q = changes->getParameterData(i);
                 if (!q) continue;
                 const auto id = q->getParameterId();
-                if (id >= Parameters || curves[id].pending()) continue;
+                if (id >= HostParameters || curves[id].pending()) continue;
                 before[id] = visible[id].load();
                 curves[id].start(q, int(id), values[id], frames);
             }
@@ -305,9 +402,10 @@ public:
         auto* events = data.inputEvents;
         const int count = events ? events->getEventCount() : 0;
         int event = 0;
+        bool rendered = false;
         for (int pos = 0;;) {
             int until = frames;
-            for (int id = 0; id < Parameters; ++id) {
+            for (int id = 0; id < HostParameters; ++id) {
                 if (!curves[id].pending()) continue;
                 apply(id, curves[id].at(pos));
                 if (curves[id].pending()) until = pos + 1;
@@ -326,17 +424,17 @@ public:
                 ++event;
             }
             auto** out = data.outputs[0].channelBuffers32;
-            engine.render(out[0] + pos, out[1] + pos, until - pos);
+            rendered |= engine.render(out[0] + pos, out[1] + pos, until - pos);
             pos = until;
             if (pos == frames) break;
         }
-        for (int i = 0; i < Parameters; ++i) {
+        for (int i = 0; i < HostParameters; ++i) {
             if ((before[i] >> 32) == generation)
                 visible[i].compare_exchange_strong(before[i], tag(generation, values[i]));
         }
         if (!engine.active()) lastKey = -1;
         playing.store(lastKey);
-        if (frames) data.outputs[0].silenceFlags = 0;
+        if (frames) data.outputs[0].silenceFlags = rendered ? 0 : 3;
         return kResultOk;
     }
 };

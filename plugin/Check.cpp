@@ -10,6 +10,7 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "State.h"
+#include "Expression.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -20,11 +21,14 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+#include <memory>
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 using namespace texel;
 using texel::plugin::Bytes;
+using texel::plugin::HostParameters;
+using texel::plugin::initial;
 
 #ifdef __APPLE__
 void checkPanel(IEditController* controller, IAudioProcessor* processor);
@@ -33,23 +37,71 @@ void checkPanel(IEditController* controller, IAudioProcessor* processor);
 namespace {
 #define REQUIRE(x) do { if (!(x)) throw std::runtime_error(#x); } while (0)
 
-Bytes state(IComponent* instance) {
+std::vector<unsigned char> state(IComponent* instance) {
     MemoryStream saved;
     REQUIRE(instance->getState(&saved) == kResultOk);
-    REQUIRE(saved.getSize() == PatchBytes);
-    Bytes bytes{};
+    REQUIRE(saved.getSize() >= PatchBytes && saved.getSize() <= MaxPatchBytes);
+    std::vector<unsigned char> bytes(size_t(saved.getSize()));
     std::memcpy(bytes.data(), saved.getData(), bytes.size());
     Patch patch{};
-    REQUIRE(decode(patch, bytes.data(), bytes.size()));
+    Detail extra;
+    REQUIRE(decode(patch, bytes.data(), unsigned(bytes.size()), &extra));
     return bytes;
+}
+
+Patch compact(int i) {
+    Patch patch{};
+    const auto& p = programs[i];
+    REQUIRE(p.size == PatchBytes && decode(patch, p.bytes(), p.size));
+    return patch;
+}
+
+void recall(IComponent* instance, int i, bool automation = false) {
+    const auto& p = programs[i];
+    std::vector<unsigned char> bytes(p.bytes(), p.bytes() + p.size);
+    MemoryStream stream(bytes.data(), bytes.size());
+    REQUIRE(instance->setState(&stream) == kResultOk);
+    const auto saved = state(instance);
+    REQUIRE(texel::plugin::factoryIndex(saved.data(), unsigned(saved.size())) == i);
+    if (!automation) REQUIRE(saved == bytes);
+}
+
+void checkDetails(IComponent* instance) {
+    const auto saved = state(instance);
+    REQUIRE(saved.size() > ExtendedBytes);
+    auto corrupt = saved;
+    // Keep a valid checksum but damage the required envelope.
+    binary::put(corrupt.data() + ExtendedBytes - 4, 0);
+    binary::put(corrupt.data() + corrupt.size() - 4, binary::checksum(corrupt.data(), unsigned(corrupt.size())));
+    MemoryStream stream(corrupt.data(), corrupt.size());
+    REQUIRE(instance->setState(&stream) != kResultOk);
+    REQUIRE(state(instance) == saved);
+
+    // The first curve begins with its own length after the slot count.
+    // Its time must stay at zero. Its gain is independently editable.
+    constexpr unsigned envelope = ExtendedBytes - 4 + 2 + 2;
+    corrupt = saved;
+    corrupt[envelope] ^= 1;
+    binary::put(corrupt.data() + corrupt.size() - 4, binary::checksum(corrupt.data(), unsigned(corrupt.size())));
+    MemoryStream invalidTime(corrupt.data(), corrupt.size());
+    REQUIRE(instance->setState(&invalidTime) != kResultOk);
+    REQUIRE(state(instance) == saved);
+
+    auto edited = saved;
+    // A changed model with a factory name is a custom patch.
+    edited[envelope + 2] ^= 1;
+    binary::put(edited.data() + edited.size() - 4, binary::checksum(edited.data(), unsigned(edited.size())));
+    REQUIRE(texel::plugin::factoryIndex(edited.data(), unsigned(edited.size())) == -1);
+    MemoryStream input(edited.data(), edited.size());
+    REQUIRE(instance->setState(&input) == kResultOk && state(instance) == edited);
 }
 
 void restore(IComponent* instance, const Patch& patch) {
     Bytes bytes{};
-    encode(patch, bytes.data());
+    REQUIRE(encode(patch, bytes.data(), bytes.size()) == bytes.size());
     MemoryStream stream(bytes.data(), bytes.size());
     REQUIRE(instance->setState(&stream) == kResultOk);
-    REQUIRE(state(instance) == bytes);
+    REQUIRE(state(instance) == std::vector<unsigned char>(bytes.begin(), bytes.end()));
 }
 
 void badState(IComponent* instance) {
@@ -67,13 +119,13 @@ void badState(IComponent* instance) {
     corrupted = saved;
     corrupted.back() ^= 1;
     reject(corrupted.data(), PatchBytes);
-    auto invalid = factory(1);
+    auto invalid = compact(1);
     invalid.params[Mode] = .25f;
-    encode(invalid, corrupted.data());
+    REQUIRE(encode(invalid, corrupted.data(), corrupted.size()) == corrupted.size());
     reject(corrupted.data(), PatchBytes);
-    invalid = factory(2);
+    invalid = compact(2);
     invalid.weights[17] = std::numeric_limits<float>::quiet_NaN();
-    encode(invalid, corrupted.data());
+    REQUIRE(encode(invalid, corrupted.data(), corrupted.size()) == corrupted.size());
     reject(corrupted.data(), PatchBytes);
     std::vector<unsigned char> extra(saved.begin(), saved.end());
     extra.push_back(0);
@@ -107,6 +159,7 @@ struct Buffer {
     float left[block]{};
     float right[block]{};
     float* channels[2]{left, right};
+    uint64_t silence = 0;
 
     void play(IAudioProcessor* processor, int n, IEventList* events = nullptr,
               IParameterChanges* edits = nullptr) {
@@ -121,17 +174,19 @@ struct Buffer {
         data.inputParameterChanges = edits;
         REQUIRE(n <= block);
         REQUIRE(processor->process(data) == kResultOk);
+        silence = out.silenceFlags;
         for (auto* channel : channels)
             for (int j = 0; j < n; ++j) REQUIRE(std::abs(channel[j]) <= 1);
     }
 };
 
 void controllerValues(IEditController* controller) {
-    REQUIRE(controller->setParamNormalized(Parameters, .5) != kResultOk);
+    REQUIRE(controller->setParamNormalized(HostParameters, .5) != kResultOk);
     REQUIRE(controller->setParamNormalized(Time, std::numeric_limits<double>::quiet_NaN()) != kResultOk);
     REQUIRE(controller->getParamNormalized(Time) == Initial[Time]);
     for (int id = 0; id < Parameters; ++id) {
         for (double n : {0., .5, 1.}) {
+            if (id == Loop && n == .5) continue;
             const double plain = controller->normalizedParamToPlain(id, n);
             REQUIRE(std::isfinite(plain));
             REQUIRE(std::abs(controller->plainParamToNormalized(id, plain) - n) < 1e-6);
@@ -141,6 +196,9 @@ void controllerValues(IEditController* controller) {
     REQUIRE(std::abs(controller->normalizedParamToPlain(Level, .35) + 6.0206) < .0001);
     REQUIRE(controller->normalizedParamToPlain(Time, .25) == .5);
     REQUIRE(controller->normalizedParamToPlain(Time, .75) == 2);
+    REQUIRE(controller->normalizedParamToPlain(Sensitivity, .5) == 1);
+    REQUIRE(controller->normalizedParamToPlain(Sensitivity, .25) == .25);
+    REQUIRE(controller->normalizedParamToPlain(Drift, .5) == 12.5);
     String128 text{};
     double value = 1;
     REQUIRE(controller->getParamStringByValue(Level, 0, text) == kResultOk);
@@ -149,12 +207,12 @@ void controllerValues(IEditController* controller) {
 }
 
 void flushAndStop(IComponent* instance, IAudioProcessor* processor, IEditController* controller) {
-    restore(instance, factory(0));
+    restore(instance, compact(0));
     ParameterChanges changes;
     point(changes, Mode, 0, .61);
     point(changes, Time, 0, .25);
     point(changes, Width, 0, std::numeric_limits<double>::quiet_NaN());
-    point(changes, Parameters + 1, 0, .8);
+    point(changes, HostParameters + 1, 0, .8);
     ProcessData flush;
     flush.inputParameterChanges = &changes;
     REQUIRE(processor->process(flush) == kResultOk);
@@ -176,7 +234,8 @@ void flushAndStop(IComponent* instance, IAudioProcessor* processor, IEditControl
 }
 
 void compare(IAudioProcessor* processor, const Patch& patch, double rate) {
-    Engine reference;
+    auto owner = std::make_unique<Engine>();
+    auto& reference = *owner;
     reference.reset(rate);
     reference.setPatch(patch);
     const int key = int(std::round(patch.root));
@@ -215,6 +274,118 @@ void compare(IAudioProcessor* processor, const Patch& patch, double rate) {
     for (auto* channel : audio.channels) for (int j = 0; j < block; ++j) REQUIRE(channel[j] == 0);
 }
 
+void performance(IComponent* component, IAudioProcessor* processor, IEditController* controller) {
+    using namespace texel::plugin;
+    FUnknownPtr<IMidiMapping> mapping(controller);
+    FUnknownPtr<INoteExpressionController> notes(controller);
+    REQUIRE(mapping && notes);
+    ParamID id = 0;
+    for (int channel : {0, 15}) {
+        REQUIRE(mapping->getMidiControllerAssignment(0, channel, kPitchBend, id) == kResultTrue && id == PitchBend);
+        REQUIRE(mapping->getMidiControllerAssignment(0, channel, kAfterTouch, id) == kResultTrue && id == Aftertouch);
+        REQUIRE(mapping->getMidiControllerAssignment(0, channel, kCtrlModWheel, id) == kResultTrue && id == ModWheel);
+        REQUIRE(mapping->getMidiControllerAssignment(0, channel, kCtrlSustainOnOff, id) == kResultTrue && id == Damper);
+        REQUIRE(notes->getNoteExpressionCount(0, channel) == 2);
+        for (int i : {0, 1}) {
+            NoteExpressionTypeInfo info{};
+            REQUIRE(notes->getNoteExpressionInfo(0, channel, i, info) == kResultTrue);
+            REQUIRE(info.typeId == (i ? kExpressionTypeID : kTuningTypeID));
+            auto range = info.valueDesc;
+            for (double n : {range.minimum, range.defaultValue, range.maximum}) {
+                String128 text{};
+                double result = -1;
+                REQUIRE(notes->getNoteExpressionStringByValue(0, channel, info.typeId, n, text) == kResultTrue);
+                REQUIRE(notes->getNoteExpressionValueByString(0, channel, info.typeId, text, result) == kResultTrue);
+                REQUIRE(std::abs(result-n) < 1e-6);
+            }
+        }
+    }
+    REQUIRE(mapping->getMidiControllerAssignment(1, 0, kPitchBend, id) != kResultTrue);
+    REQUIRE(mapping->getMidiControllerAssignment(0, 16, kPitchBend, id) != kResultTrue);
+    REQUIRE(mapping->getMidiControllerAssignment(0, 0, kCtrlVolume, id) != kResultTrue);
+    REQUIRE(notes->getNoteExpressionCount(1, 0) == 0);
+
+    restore(component, compact(2));
+    const auto saved = state(component);
+    auto ref = std::make_unique<Engine>();
+    ref->reset(48000);
+    ref->setPatch(compact(2));
+    ParameterChanges changes;
+    point(changes, PitchBend, 0, .75);
+    point(changes, ModWheel, 0, .45);
+    point(changes, Damper, 13, 1);
+    point(changes, Aftertouch, 0, .125);
+    EventList events;
+    event(events, true, 8, 60, 31);
+    event(events, true, 29, 67, 32);
+    Event tuning{};
+    tuning.type = Event::kNoteExpressionValueEvent;
+    tuning.sampleOffset = 67;
+    tuning.noteExpressionValue = {kTuningTypeID, 32, .55};
+    REQUIRE(events.addEvent(tuning) == kResultOk);
+    Event touch{};
+    touch.type = Event::kPolyPressureEvent;
+    touch.sampleOffset = 97;
+    touch.polyPressure = {0, 60, .65f, 31};
+    REQUIRE(events.addEvent(touch) == kResultOk);
+    event(events, false, 197, 60, 31);
+    event(events, false, 318, 67, 32);
+    ref->bend(1);
+    ref->wheel(.45f);
+    ref->pressure(.125f);
+    Buffer buffer;
+    for (int n = 0; n < 64; ++n) {
+        if (n == 32) {
+            REQUIRE(state(component) == saved);
+            REQUIRE(controller->getParamNormalized(Damper) == 1);
+            changes.clearQueue();
+            point(changes, Damper, 51, 0);
+        }
+        buffer.play(processor, block, n == 0 ? &events : nullptr, n == 0 || n == 32 ? &changes : nullptr);
+        if (!n) REQUIRE(buffer.silence == 0);
+        if (n == 63) REQUIRE(buffer.silence == 3);
+        for (int i = 0; i < block; ++i) {
+            if (n == 0) {
+                if (i == 8) ref->on(60, 1, 31);
+                if (i == 13) ref->pedal(true);
+                if (i == 29) ref->on(67, 1, 32);
+                if (i == 67) ref->bend(12, 32);
+                if (i == 97) ref->pressure(.65f, 31);
+                if (i == 197) ref->off(60, 31);
+                if (i == 318) ref->off(67, 32);
+            }
+            if (n == 32 && i == 51) ref->pedal(false);
+            float l, r;
+            ref->render(&l, &r, 1);
+            REQUIRE(std::abs(l-buffer.left[i]) < 1e-6 && std::abs(r-buffer.right[i]) < 1e-6);
+        }
+        if (n == 31) REQUIRE(ref->active());
+    }
+    REQUIRE(!ref->active());
+    REQUIRE(state(component) == saved);
+    restore(component, compact(2));
+    for (int i = Parameters; i < HostParameters; ++i) REQUIRE(controller->getParamNormalized(i) == initial(i));
+    buffer.play(processor, block);
+    for (auto side : buffer.channels) for (int i = 0; i < block; ++i) REQUIRE(side[i] == 0);
+    REQUIRE(buffer.silence == 3);
+
+    // Automating a performance control promotes an old model to TXL2.
+    ParameterChanges extra;
+    point(extra, Damping, 31, .875);
+    point(extra, Space, 78, .375);
+    buffer.play(processor, block, nullptr, &extra);
+    auto state2 = state(component);
+    Patch extended{};
+    REQUIRE(texel::plugin::factoryIndex(state2.data(), unsigned(state2.size())) == 2);
+    REQUIRE(state2.size() == ExtendedBytes && decode(extended, state2.data(), unsigned(state2.size())));
+    REQUIRE(extended.params[Damping] == .875f && extended.params[Space] == .375f);
+    restore(component, compact(0));
+    MemoryStream input(state2.data(), state2.size());
+    REQUIRE(component->setState(&input) == kResultOk && state(component) == state2);
+    REQUIRE(controller->getParamNormalized(Space) == .375);
+    std::cout << "Host mappings, per-note expression, damper release, and TXL2 promotion passed.\n";
+}
+
 void recallWhilePlaying(IComponent* instance, IAudioProcessor* processor) {
     std::atomic<bool> done{false}, success{true};
     unsigned blocks = 0;
@@ -233,17 +404,7 @@ void recallWhilePlaying(IComponent* instance, IAudioProcessor* processor) {
         } catch (...) { success.store(false); }
     });
     try {
-        for (int i = 0; i < 48; ++i) {
-            auto patch = factory(i % FactoryCount);
-            Bytes bytes{};
-            encode(patch, bytes.data());
-            MemoryStream input(bytes.data(), bytes.size());
-            REQUIRE(instance->setState(&input) == kResultOk);
-            const auto saved = state(instance);
-            Patch read{};
-            REQUIRE(decode(read, saved.data(), PatchBytes));
-            REQUIRE(texel::plugin::factoryIndex(read) == i % FactoryCount);
-        }
+        for (int i = 0; i < FactoryCount; ++i) recall(instance, i, true);
     } catch (...) {
         done.store(true);
         audio.join();
@@ -252,7 +413,7 @@ void recallWhilePlaying(IComponent* instance, IAudioProcessor* processor) {
     done.store(true);
     audio.join();
     REQUIRE(success.load());
-    std::cout << "Recalled 48 patches while processing " << blocks << " blocks.\n";
+    std::cout << "Recalled " << FactoryCount << " patches while processing " << blocks << " blocks.\n";
 }
 
 void writeRender(const char* path, IAudioProcessor* processor, const Patch& patch) {
@@ -316,25 +477,26 @@ void check(int argc, char** argv) {
     FUnknownPtr<IAudioProcessor> processor(component);
     FUnknownPtr<IEditController> controller(component);
     REQUIRE(processor && controller);
-    REQUIRE(controller->getParameterCount() == Parameters);
+    REQUIRE(controller->getParameterCount() == HostParameters);
     REQUIRE(component->getBusCount(kAudio, kOutput) == 1 && component->getBusCount(kAudio, kInput) == 0);
     REQUIRE(component->activateBus(kAudio, kOutput, 0, true) == kResultOk);
     REQUIRE(component->activateBus(kEvent, kInput, 0, true) == kResultOk);
     REQUIRE(processor->canProcessSampleSize(kSample64) != kResultOk);
-    for (int i = 0; i < Parameters; ++i) {
+    for (int i = 0; i < HostParameters; ++i) {
         ParameterInfo info;
         REQUIRE(controller->getParameterInfo(i, info) == kResultOk && int(info.id) == i);
         REQUIRE((info.flags & ParameterInfo::kCanAutomate) != 0);
-        REQUIRE(std::abs(info.defaultNormalizedValue - Initial[i]) < 1e-6);
-        REQUIRE(std::abs(controller->getParamNormalized(i) - Initial[i]) < 1e-6);
+        REQUIRE(std::abs(info.defaultNormalizedValue - initial(i)) < 1e-6);
+        REQUIRE(std::abs(controller->getParamNormalized(i) - initial(i)) < 1e-6);
     }
     controllerValues(controller);
     badState(component);
-    for (int i = 0; i < FactoryCount; ++i) restore(component, factory(i));
+    for (int i = 0; i < FactoryCount; ++i) recall(component, i);
+    checkDetails(component);
     MemoryStream preset;
     REQUIRE(PresetFile::savePreset(&preset, fuid, component, controller));
     const auto saved = state(component);
-    restore(component, factory(0));
+    restore(component, compact(0));
     REQUIRE(PresetFile::loadPreset(&preset, fuid, component, controller));
     REQUIRE(saved == state(component));
 
@@ -353,9 +515,9 @@ void check(int argc, char** argv) {
         REQUIRE(processor->setupProcessing(invalid) != kResultOk);
     }
     for (double rate : {44100., 48000., 96000.}) {
-        restore(component, factory(2));
+        restore(component, compact(2));
         begin(rate);
-        compare(processor, factory(2), rate);
+        compare(processor, compact(2), rate);
         REQUIRE(controller->getParamNormalized(Mode) == 1 && controller->getParamNormalized(Width) == .25);
         const auto bytes = state(component);
         Patch patch{};
@@ -364,18 +526,20 @@ void check(int argc, char** argv) {
     }
     begin(48000);
     flushAndStop(component, processor, controller);
+    performance(component, processor, controller);
     recallWhilePlaying(component, processor);
-    restore(component, factory(0));
+    restore(component, compact(0));
     if (input) loadPreset(input, fuid, component, controller);
     if (output) {
         auto bytes = state(component);
         Patch patch{};
-        REQUIRE(decode(patch, bytes.data(), PatchBytes));
+        Detail extra;
+        REQUIRE(decode(patch, bytes.data(), unsigned(bytes.size()), &extra));
         writeRender(output, processor, patch);
     }
     if (editor) {
 #ifdef __APPLE__
-        restore(component, factory(0));
+        restore(component, compact(0));
         checkPanel(controller, processor);
 #else
         throw std::runtime_error("The WebKit panel requires macOS.");

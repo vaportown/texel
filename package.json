@@ -1,6 +1,6 @@
 {
   "name": "@vaportown/texel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Fit a playable neural synthesizer to a sound. Render stereo in Node, Web Audio, or a VST3 host.",
   "license": "MIT",
   "type": "module",
@@ -32,13 +32,16 @@
   "scripts": {
     "build": "sh tools/wasm.sh",
     "build:editor": "node tools/standalone.mjs",
+    "quality": "node quality/check.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:types": "tsc --strict --noEmit --target es2022 --module nodenext test/api.mts",
     "test:core": "sh tools/test-core.sh",
     "test:browser": "node tools/standalone.mjs && node test/browser.mjs",
     "test:package": "node tools/test-package.mjs"
   },
   "devDependencies": {
     "esbuild": "0.25.12",
-    "playwright-core": "1.65.1"
+    "playwright-core": "1.65.1",
+    "typescript": "5.9.3"
   }
 }

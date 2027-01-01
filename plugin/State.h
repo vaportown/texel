@@ -13,12 +13,11 @@ namespace texel::plugin {
 
 using Bytes = std::array<unsigned char, PatchBytes>;
 
-static_assert(PatchBytes < std::numeric_limits<Steinberg::int32>::max());
+using StateBuffer = std::array<unsigned char, MaxPatchBytes>;
+static_assert(MaxPatchBytes < std::numeric_limits<Steinberg::int32>::max());
 
-inline bool transfer(Steinberg::IBStream* stream, Bytes& buffer, bool writing) {
+inline bool transfer(Steinberg::IBStream* stream, unsigned char* p, Steinberg::int32 left, bool writing) {
     if (!stream) return false;
-    Steinberg::int32 left = PatchBytes;
-    auto* p = buffer.data();
     while (left) {
         Steinberg::int32 n = 0;
         const auto status = writing ? stream->write(p, left, &n) : stream->read(p, left, &n);
@@ -26,31 +25,39 @@ inline bool transfer(Steinberg::IBStream* stream, Bytes& buffer, bool writing) {
         p += n;
         left -= n;
     }
-    if (!writing) {
-        unsigned char extra;
-        Steinberg::int32 n = 0;
-        stream->read(&extra, 1, &n);
-        if (n != 0) return false;
-    }
     return true;
 }
 
-// Compare canonical component bytes, ignoring the host's automatable values.
-// A user patch can have the same name as a factory patch.
-inline int factoryIndex(const Patch& patch) {
-    Bytes source{}, candidate{};
-    encode(patch, source.data());
+inline unsigned readState(Steinberg::IBStream* stream, StateBuffer& buffer) {
+    if (!transfer(stream, buffer.data(), 8, false)) return 0;
+    const auto size = binary::word(buffer.data() + 4);
+    if (size < PatchBytes || size > buffer.size() ||
+        !transfer(stream, buffer.data() + 8, Steinberg::int32(size - 8), false)) return 0;
+    unsigned char extra;
+    Steinberg::int32 n = 0;
+    stream->read(&extra, 1, &n);
+    return n == 0 ? size : 0;
+}
+
+// Compare validated states, omitting both control banks and the CRC.
+// A host can promote a compact program to TXL2 by automating a control.
+// All curves, including phases and band boundaries, must match.
+inline int factoryIndex(const unsigned char* state, unsigned size) {
+    const unsigned extra = size > ExtendedBytes ? size - ExtendedBytes : 0;
     for (int i = 0; i < FactoryCount; ++i) {
-        auto copy = factory(i);
-        std::memcpy(copy.params, patch.params, sizeof(copy.params));
-        encode(copy, candidate.data());
-        if (source == candidate) return i;
+        const Program& p = programs[i];
+        if (extra != (p.size > ExtendedBytes ? p.size - ExtendedBytes : 0)) continue;
+        const auto* other = p.bytes();
+        if (!std::memcmp(state + 8, other + 8, 56 - 8) &&
+            !std::memcmp(state + 88, other + 88, PatchBytes - 4 - 88) &&
+            (!extra || !std::memcmp(state + ExtendedBytes - 4, other + ExtendedBytes - 4, extra))) return i;
     }
     return -1;
 }
 
 struct Selection {
     Patch patch{};
+    Detail detail{};
     uint32_t generation = 0;
 };
 
@@ -66,7 +73,9 @@ class PatchMailbox {
 
 public:
     void publish(const Selection& s) {
-        slots[writer] = s;
+        slots[writer].patch = s.patch;
+        slots[writer].detail.assign(s.detail);
+        slots[writer].generation = s.generation;
         writer = offered.exchange(writer | ready, std::memory_order_acq_rel) & ~ready;
     }
 

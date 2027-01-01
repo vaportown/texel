@@ -1,31 +1,40 @@
-// Generate the native factory bank using the same serializer as an imported patch.
+// SPDX-License-Identifier: MIT
+// Generate a variable-length factory bank with the public serializer.
+// Keep the byte arrays in one translation unit, shared by the host test
+// and plug-in. The menu only needs the names in the table.
 import {writeFileSync} from 'node:fs'
+import {join} from 'node:path'
 import {encodePatch} from '../src/patch.mjs'
-import {presets} from '../src/presets.mjs'
+import {catalog, presets} from '../src/presets.mjs'
 
-const bytes = presets.map(preset => {
-  const hex = Buffer.from(encodePatch(preset)).toString('hex')
-  return hex.match(/.{1,64}/g).map(line => '    "' + line.replace(/../g, x => '\\x' + x) + '"').join('\n')
-})
-writeFileSync(process.argv[2], `#pragma once
-#include "Model.h"
+const out = process.argv[2]
+writeFileSync(join(out,'Factory.h'), `#pragma once
 namespace texel {
+struct Program {
+    const char* name;
+    const char* group;
+    const char* mode;
+    const char* state;
+    unsigned size;
+    const unsigned char* bytes() const { return reinterpret_cast<const unsigned char*>(state); }
+};
 constexpr int FactoryCount = ${presets.length};
-namespace bank {
-static const char data[FactoryCount][PatchBytes + 1] = {
-${bytes.join(',\n')}
-};
-struct Factory {
-    Patch patches[FactoryCount]{};
-    Factory() {
-        for (int i = 0; i < FactoryCount; i++)
-            decode(patches[i], reinterpret_cast<const unsigned char*>(data[i]), PatchBytes);
-    }
-};
+extern const Program programs[FactoryCount];
 }
-inline const Patch& factory(int index) {
-    static const bank::Factory sounds;
-    return sounds.patches[index >= 0 && index < FactoryCount ? index : 0];
-}
+`)
+
+const rows = presets.map((patch,i) => {
+  const bytes = Buffer.from(encodePatch(patch))
+  const name = catalog[i]
+  const labels = [name.name,name.group,name.mode].map(label=>JSON.stringify(label)).join(', ')
+  const hex = bytes.toString('hex').match(/.{1,128}/g)
+  const data = hex.map(line => '        "' + line.replace(/../g, x => '\\x' + x) + '"').join('\n')
+  return `    {${labels},\n${data}, ${bytes.length}}`
+})
+writeFileSync(join(out,'Factory.cpp'), `#include "Factory.h"
+namespace texel {
+const Program programs[FactoryCount] = {
+${rows.join(',\n')}
+};
 }
 `)

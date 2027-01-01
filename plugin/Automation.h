@@ -7,9 +7,13 @@
 
 namespace texel::plugin {
 
+// Performance inputs are host parameters, outside the saved sound.
+enum HostParameter { PitchBend = Parameters, ModWheel, Damper, Aftertouch, HostParameters };
+inline float initial(int id) { return id < Parameters ? Initial[id] : id == PitchBend ? .5f : 0; }
+
 inline float normalized(int id, double v) {
     const double x = std::clamp(v, 0.0, 1.0);
-    return float(id == Mode ? std::round(2 * x) / 2 : x);
+    return float(id == Damper || id == Loop ? std::round(x) : id == Mode ? std::round(2 * x) / 2 : x);
 }
 
 // VST 3 measures straight line segments from the previous block's last
@@ -58,7 +62,7 @@ public:
             advance();
             return float(a);
         }
-        if (id == Mode) return float(a);
+        if (id == Mode || id == Loop || id == Damper) return float(a);
         return float(a + (b - a) * double(sample - prev) / double(next - prev));
     }
 };

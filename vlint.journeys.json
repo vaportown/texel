@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "journeys": {
+    "play-texel": {
+      "title": "Fit a recording, shape a sound, and take it to a host",
+      "start": "Install the development dependencies and the Chromium and WebKit builds for playwright-core. The instrument opens offline.",
+      "steps": [
+        {"action":"Open the instrument at phone and desktop widths.","expect":"The patch selector, sound controls, and keyboard fit in the viewport.","image":"chromium-820.png"},
+        {"action":"Pick a factory sound and play the keyboard.","expect":"The keyboard follows the selected register and releases each physical key.","image":"webkit-Sound-320.png"},
+        {"action":"Adjust a control on each of the five pages.","expect":"Each page shows seven controls that respond to the arrow keys.","image":"chromium-Shape-1280.png"},
+        {"action":"Change the strike position, hold Shift to play softly, and switch Loop off and on.","expect":"Striking near the front of a key sends a higher velocity. Shift limits it to 40%. Loop follows both the pointer and the arrow keys.","image":"webkit-Keys-320.png"},
+        {"action":"Open a synthetic WAV, switch between the original and the fit, then stop.","expect":"Both sounds start together, switching preserves the clock, and Escape returns the output to silence."},
+        {"action":"Edit Color and download a VST3 preset, WAV, and design.","expect":"The preset retains the edited value, the WAV includes the release, and the edited design reopens."},
+        {"action":"Try a truncated WAV.","expect":"An error appears and the previous edit survives."},
+        {"action":"Fit a take that starts with nine seconds of silence, then drag across the waveform.","expect":"The selection captures the late tone. Fitting it in Compact produces a one-second patch.","image":"chromium-trim-1280.png"},
+        {"action":"Switch to Detailed and cancel a new fit.","expect":"The compact patch stays playable. Remove the recording and reset a Space edit.","image":"webkit-trim-320.png"}
+      ],
+      "run": ["npm", "run", "test:browser"],
+      "sources": ["web/index.html", "web/app.mjs", "web/editor.js", "web/wave.js", "web/preview.mjs", "src/editor.mjs", "src/plot.mjs", "src/audition.mjs", "src/live.mjs", "src/texel-worker.js", "test/browser.mjs"]
+    }
+  }
+}

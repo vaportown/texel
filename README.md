@@ -1,8 +1,8 @@
 # Texel
 
-Turn a short recording into a playable instrument. Texel fits a small neural network to the changing tones and noise in one example. You can play the patch in [your browser](https://tune.build/texel), a [VST3 host](plugin/README.md), or JavaScript.
+Turn one recording into a playable instrument for [Web Audio](https://tune.build/texel), [VST3](plugin/README.md), or Node.js. Texel learns how the tones, noise, and stereo image change over time.
 
-[![Texel editor with the Shoreline texture, seven dials, and two octaves of keys](docs/texel.png)](https://tune.build/texel)
+[![Texel editor with five control tabs, seven dials, and two octaves of keys](docs/texel.png)](https://tune.build/texel)
 
 Try **Shoreline**. Hold a key past the seven-second mark and turn **Time** down. The swells pass faster while the noise keeps changing. Switch to **Note** to play the pitched part up and down the keyboard.
 
@@ -12,14 +12,19 @@ Try **Shoreline**. Hold a key past the seven-second mark and turn **Time** down.
 | Note | Transpose the sound and sustain its body until release | A reed, a bowed string, or a motor |
 | Texture | Scan the whole shape back and forth at the source pitch | Water, rain, or a room tone |
 
-The browser and the macOS plug-in share an editor. All three players use the [same eight-voice C++ synthesizer](core/Texel.h). A patch stores 12,480 bytes of model and control data in the VST3 component. It needs no sample folder, model download, or account.
+The browser and the macOS plug-in share an editor. All three players use the [same eight-voice C++ synthesizer](core/Texel.h). A patch carries the model, its controls, and any detailed curves. It needs no sample folder, model download, or account.
+
+Start from any of the 60 sounds in the [bank](src/bank). Sustain **Vowel tide** and turn **Neural** on the Modulation tab to hear the compact model. Try **Bolt latch** in Hit mode. For a piano that decays under your fingers, select **Felt piano** and switch **Loop** off under Keys.
 
 ## Fit your own sound
 
-1. Open [tune.build/texel](https://tune.build/texel) or save `Texel.html` from the [release](https://github.com/vaportown/texel/releases/latest) and open it offline.
-2. Choose **Open file** and pick a WAV of one sound. The first eight seconds become a patch. On the website you can move **Start**, adjust **Length**, and fit a different passage.
-3. Play on the screen or type A through K. Drag a dial, hold Shift to fine-tune, or double-click to reset it. Press Escape to stop.
-4. Save a Texel JSON patch to edit later, a VST3 preset for a host, or a stereo WAV. The website also exports an Ableton Live 12 Set with the patch on a MIDI track. Install [Texel VST3](plugin/README.md) on each computer that opens the Set.
+These instructions cover the source build. Run `npm ci --ignore-scripts` and `npm run build:editor` with Node.js 22 or later. For a packaged build, check the version on the [release page](https://github.com/vaportown/texel/releases/latest). Detailed patches need a player that reads TXL2.
+
+1. Open `dist/Texel.html` offline and choose **Open file** to fit a WAV.
+2. Drag across the waveform or set **Start** and **Length**. Choose **Fit selection**. Detailed accepts 40 ms to 30 seconds. Compact accepts up to eight seconds.
+3. Switch between **Play original** and **Play fit** during playback. They share a clock and a matched level. This comparison uses the fit before your edits.
+4. Play the on-screen keys or type A through K. Hold Shift to play softly. Drag a dial, hold Shift to fine-tune, or double-click to reset it. Press Escape to stop.
+5. Save a Texel patch, a VST3 preset, or a stereo WAV. Use **Design JSON** to edit a detailed patch as [curves](docs/patch.md#write-a-design).
 
 The fit runs on your device. Use material you have permission to share. A patch can preserve recognizable details from the recording.
 
@@ -35,30 +40,51 @@ node cli.mjs preset cup.texel.json Cup.vstpreset
 node cli.mjs render Cup.vstpreset higher.wav --key 67
 ```
 
-`fit` accepts mono or stereo PCM16, PCM24, PCM32, and float32 WAV at 8 to 192 kHz. Select 40 ms to eight seconds with `--start` and `--seconds`. Omit `--root` and `--mode` for estimates. Run `node cli.mjs --help` for the other options. Each output needs a fresh path.
+`fit` accepts mono or stereo PCM16, PCM24, PCM32, and float32 WAV at 8 to 192 kHz. Select a passage with `--start` and `--seconds`. Omit `--root` and `--mode` for estimates. Set `--key-time 1` to play an octave up in half the time, including the noise in a strike. Each output needs a fresh path.
+
+The CLI defaults to detailed fitting and 48 kHz PCM24 output. Use `fit --quality compact` for a TXL1 patch. Use `preset --compact` to keep the neural model and the original eight controls from a detailed patch. This discards the detailed layer and effects.
+
+```sh
+node cli.mjs unpack "Cloud glass" cloud.design.json
+node cli.mjs design cloud.design.json Cloud.vstpreset
+node cli.mjs render Cloud.vstpreset pad.wav --gate 5 --format float32
+```
+
+## Shape one sound with another
+
+Give a pad the attack pattern of a struck cup. The vocoder measures energy and stereo correlation in 24 bands. The pad supplies the pitch and phase. Use the WAVs from the commands above.
+
+```sh
+node cli.mjs vocoder cup.wav attack.vstpreset --focus attack
+node cli.mjs vocode attack.vstpreset pad.wav struck.wav --seconds 1 --range 9
+node cli.mjs noise cup.wav dust.vstpreset --low 1600 --high 7000
+```
+
+`vocode` stretches the measurements across the selected carrier and writes stereo float32 at its sample rate. `--range` caps each correction in dB. Check peaks before mixing. Play `dust.vstpreset` on its own to hear the synthesized noise between 1.6 and 7 kHz. `--guard` controls how much sustained tonal energy to reject.
 
 ## Use JavaScript
 
-Install the versioned tarball from the [GitHub release](https://github.com/vaportown/texel/releases/tag/v0.1.0).
+Run `npm pack` in the source checkout. Install the resulting tarball in your project, substituting its path below.
 
 ```sh
-npm install https://github.com/vaportown/texel/releases/download/v0.1.0/vaportown-texel-0.1.0.tgz
+npm install ../texel/vaportown-texel-0.2.0.tgz
 ```
 
-Fit a sound in Node or render a factory patch from any ES module.
+Fit a sound in Node or render a factory patch from any ES module. The JavaScript defaults are compact analysis and PCM16 output. Set the quality on both the reader and the fitter for longer sounds.
 
 ```js
 import {readFileSync, writeFileSync} from 'node:fs'
 import {readWav, fit, render, encodeWav, vstPreset} from '@vaportown/texel'
 
-const {channels, sampleRate} = readWav(readFileSync('water.wav'), {seconds: 4})
-const patch = fit(channels, sampleRate, {mode: 'texture', name: 'Water'})
+const quality = 'detailed'
+const {channels, sampleRate} = readWav(readFileSync('water.wav'), {quality, seconds: 12})
+const patch = fit(channels, sampleRate, {quality, mode: 'texture', name: 'Water'})
 const audio = render({...patch, motion: .7}, {seconds: 16, gate: 15.8})
 writeFileSync('long.wav', encodeWav(audio), {flag: 'wx'})
 writeFileSync('Water.vstpreset', vstPreset(patch), {flag: 'wx'})
 ```
 
-For live input, load the ES modules from HTTPS or localhost. Start audio from a click or key press and send MIDI keys to the player. The four browser files are also available in the [TuneBuild SDK](https://tune.build/sdk#texel).
+For live input, load the ES modules from HTTPS or localhost. Start audio from a click or key press and send MIDI keys to the player. See the [TuneBuild SDK](https://tune.build/sdk#texel) for the bundled modules.
 
 ```js
 import {createTexel, presets} from './index.mjs'
@@ -75,22 +101,43 @@ async function start() {
 
 Call `player.dispose()` and `context.close()` when finished. For an `OfflineAudioContext`, pass `note: {key: 60}` alongside `patch` to start on frame zero. For browser fitting, `fitAsync(channels, sampleRate, {signal})` runs in a worker. If your bundler moves assets, pass `workletURL` to `createTexel` and `workerURL` to `fitAsync`. See the [TypeScript declarations](index.d.mts) for buffer processing, editor binding, cancellation, and file formats.
 
+For several tracks on one timeline, use `freezeVocoder` once on their sum. Pass the same number of frames at the same rate to every call. The defaults use all the spectral correction, 85% of the level correction, and 75% of the stereo correction.
+
+```js
+import {fitVocoder, freezeVocoder} from '@vaportown/texel'
+
+export function match(reference, mix, stems, rate) {
+  const profile = fitVocoder(reference, rate, {focus: 'full'})
+  const transfer = freezeVocoder(mix, rate, profile, {range: 9})
+  return {mix: transfer.output, stems: stems.map(transfer.applyStem)}
+}
+```
+
+`applyStem` uses the mix’s silence intervals so the processed tracks sum to the processed mix within floating-point precision. Use `Float64Array` channels for long chains or stems that partially cancel. The vocoder preserves the input precision. For a new balance, `apply(editedMix)` follows the new silences and keeps the measured corrections.
+
+The vocoder runs offline in JavaScript. The VST3 instrument can play the profile as a noise texture.
+
 ## What a patch learns
 
-The [analyzer](src/analysis.mjs) follows up to twelve moving tones and measures the remaining energy in ten noise bands per channel. The [fitter](src/train.mjs) trains a layer of 48 sine units and a linear readout on that one example. The decoder samples the network on a control clock, interpolates each frame, and drives oscillators and filtered noise. The six factory patches use hand-authored weights. See the [patch format](docs/patch.md) for the data layout and synthesis controls.
+The [compact analyzer](src/analysis.mjs) follows up to twelve moving tones and measures the remaining energy in ten noise bands per channel. The [fitter](src/train.mjs) trains 48 sine units and a linear readout on one example. The decoder samples the network on a control clock, interpolates each frame, and drives oscillators and filtered noise.
 
-This works best on one isolated sound. Fast attacks can soften, tones can trade places, and noise above 13.5 kHz is outside the filter bank. A dense mix can lose its individual instruments. Keep the original audio for exact playback.
+Detailed patches add stereo level curves, phase, and up to 48 independent tones. Harmonics can share a moving frequency, with room for 192 partials in total. Up to 24 noise bands follow changes in texture and stereo width. See the [patch format](docs/patch.md) for the data layout and synthesis controls.
+
+Use an isolated sound for the closest fit. Overlapping tones can trade places, and synthesized noise has a different waveform. The compact model stops at 13.5 kHz and the detailed noise bands stop at 20 kHz. Keep the recording for exact playback. A fitted mix gives you one instrument. To edit parts separately, start from individual tracks.
 
 ## Build and verify
 
 ```sh
 npm ci --ignore-scripts
 npm test
+npm run test:types
 npm run test:package
 npm run test:core
 npx --no-install playwright-core install chromium webkit
 npm run test:browser
 ```
+
+Run `npm run quality -- --extended --audition audition` to compare synthetic sounds with their fitted patches. This writes level-matched WAV pairs and VST3 presets to a new directory. See the [measurement definitions](docs/quality.md) before interpreting the scores.
 
 `test:core` needs a native C++17 compiler with address and undefined-behavior sanitizers, Clang with WebAssembly support, and `wasm-ld`. It compares native output to a fresh WebAssembly build and the module in the package. Set `WASM_CXX` and `WASM_LD` to choose the tools. Run `npm run build` to update that module after editing C++. Run `npm run build:editor` to write `dist/Texel.html`.
 

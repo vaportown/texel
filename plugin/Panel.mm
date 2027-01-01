@@ -31,7 +31,7 @@ bool number(id value) {
     Controls* host;
     __weak WKWebView* browser;
     NSTimer* timer;
-    NSArray* envelope;
+    bool sentCatalog;
     unsigned revision;
     int playing;
     float shown[texel::Parameters];
@@ -71,23 +71,37 @@ bool number(id value) {
 - (void)refresh {
     if (!host || !loaded) return;
     const auto state = host->display();
-    if (!envelope || revision != state.revision) {
-        NSMutableArray* points = [NSMutableArray arrayWithCapacity:texel::Points];
-        for (int i = 0; i < texel::Points; ++i) [points addObject:@(state.envelope[i])];
-        envelope = points;
-        revision = state.revision;
-    } else if (playing == state.playing && std::memcmp(shown, state.values, sizeof(shown)) == 0) {
+    const bool changed = !sentCatalog || revision != state.revision;
+    if (!changed && playing == state.playing && std::memcmp(shown, state.values, sizeof(shown)) == 0) {
         return;
     }
     playing = state.playing;
     std::memcpy(shown, state.values, sizeof(shown));
     NSMutableArray* values = [NSMutableArray arrayWithCapacity:texel::Parameters];
     for (float value : state.values) [values addObject:@(value)];
-    NSDictionary* data = @{
+    NSMutableDictionary* data = [@{
         @"name": [NSString stringWithUTF8String:state.name],
         @"factory": @(state.factory), @"root": @(state.root), @"duration": @(state.duration),
-        @"playing": @(state.playing), @"values": values, @"envelope": envelope
-    };
+        @"playing": @(state.playing), @"values": values
+    } mutableCopy];
+    if (!sentCatalog) {
+        NSMutableArray* programs = [NSMutableArray arrayWithCapacity:texel::FactoryCount];
+        for (const auto& p : texel::programs) {
+            [programs addObject:@{@"name": @(p.name), @"group": @(p.group)}];
+        }
+        data[@"catalog"] = programs;
+        sentCatalog = true;
+    }
+    // The selected state belongs to the UI thread. Transfer the curves
+    // once per program, never while streaming key and parameter changes.
+    if (changed) {
+        NSMutableArray* points = [NSMutableArray arrayWithCapacity:texel::Points];
+        for (int i = 0; i < texel::Points; ++i) [points addObject:@(state.envelope[i])];
+        data[@"envelope"] = points;
+        NSData* detail = [NSData dataWithBytes:state.detail->bytes length:state.detail->size];
+        data[@"detail"] = [detail base64EncodedStringWithOptions:0];
+        revision = state.revision;
+    }
     // Patch names are user text. WebKit passes them as arguments, outside the script.
     [browser callAsyncJavaScript:@"document.querySelector('texel-editor').update(state)"
         arguments:@{@"state":data} inFrame:nil inContentWorld:WKContentWorld.pageWorld
@@ -126,7 +140,7 @@ bool number(id value) {
 
 - (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation {
     loaded = true;
-    envelope = nil;
+    sentCatalog = false;
     [self refresh];
 }
 
@@ -146,10 +160,16 @@ bool number(id value) {
     if (args.count != 3 || !number(args[0]) || !number(args[1]) || !number(args[2])) return;
     const double code = [args[0] doubleValue], value = [args[1] doubleValue];
     const double action = [args[2] doubleValue];
-    if (code < 0 || code > 10 || std::floor(code) != code ||
+    if (code == 9) {
+        if (value >= 0 && value < 128 && value == std::floor(value) && action > 0 && action <= 1)
+            host->preview(int(value), float(action));
+        return;
+    }
+    if (code < 0 || code >= texel::Parameters + 8 || std::floor(code) != code ||
         action < 0 || action > 2 || std::floor(action) != action) return;
-    const int id = int(code), phase = int(action);
-    if (id < texel::Parameters) {
+    // Codes 8 through 10 are the original preset and keyboard events.
+    const int id = int(code) - (code >= 16 ? 8 : 0), phase = int(action);
+    if (code < 8 || code >= 16) {
         if (value < 0 || value > 1) return;
         // A keyboard increment can arrive as one edit without a pointer gesture.
         if (phase == 1 && !dragging[id]) {
@@ -166,8 +186,8 @@ bool number(id value) {
         if (id == 8 && value < texel::FactoryCount) {
             [self finishGestures];
             host->select(int(value));
-        } else if ((id == 9 || id == 10) && value < 128) {
-            host->preview(int(value), id == 9);
+        } else if (id == 10 && value < 128) {
+            host->preview(int(value), 0);
         }
     }
 }

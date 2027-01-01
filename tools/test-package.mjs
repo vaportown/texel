@@ -16,7 +16,7 @@ try {
     const files = packed.files.map(f => f.path)
     for (const name of ['index.d.mts', 'cli.mjs', 'web/editor.js', 'src/texel-worker.js', 'src/texel-worklet.js',
       'src/wasm.mjs', 'LICENSE']) assert.ok(files.includes(name), name)
-    for (const path of files) assert.match(path, /^(?:LICENSE|README\.md|package\.json|index\.d\.mts|(?:cli|index)\.mjs|web\/editor\.js|src\/[\w-]+\.m?js)$/)
+    for (const path of files) assert.match(path, /^(?:LICENSE|README\.md|package\.json|index\.d\.mts|(?:cli|index)\.mjs|web\/editor\.js|src\/(?:bank\/)?[\w-]+\.m?js)$/)
     file = join(cwd, packed.filename)
   }
   writeFileSync(join(cwd,'package.json'), '{"private":true,"type":"module"}')
@@ -31,18 +31,47 @@ try {
   assert.equal(cli('presets').trim().split('\n').length, presets.length)
   cli('render','Porcelain','cup.wav','--seconds','.8')
   assert.equal(readWav(read('cup.wav')).duration, .8)
+  assert.equal(read('cup.wav').readUInt16LE(34),24)
   cli('fit','cup.wav','cup.texel.json','--name','Cup','--start','0.1','--seconds','0.4','--root','61','--mode','hit')
   const patch = validatePatch(JSON.parse(read('cup.texel.json')))
   assert.equal(patch.name, 'Cup')
+  assert.equal(patch.version,2)
   assert.equal(patch.duration, Math.fround(.4))
   assert.equal(patch.root, 61)
   cli('preset','cup.texel.json','Cup.vstpreset')
   assert.deepEqual(readPreset(read('Cup.vstpreset')), patch)
   cli('render','Cup.vstpreset','new.wav','--key','64')
   assert.ok(readWav(read('new.wav')).channels[0].some(v => v > .001))
+  cli('fit','cup.wav','compact.json','--quality','compact')
+  assert.equal(validatePatch(JSON.parse(read('compact.json'))).version,1)
+  cli('unpack','Violet sync','sync.design.json')
+  cli('design','sync.design.json','lead.vstpreset')
+  assert.deepEqual(readPreset(read('lead.vstpreset')),presets[22])
+  cli('preset','lead.vstpreset','legacy.vstpreset','--compact')
+  assert.equal(readPreset(read('legacy.vstpreset')).version,1)
+  cli('render','lead.vstpreset','lead.wav','--format','float32','--rate','96000','--gate','.1')
+  const lead = readWav(read('lead.wav'))
+  assert.equal(lead.sampleRate,96000)
+  assert.ok(lead.duration > 1)
+  assert.equal(read('lead.wav').readUInt16LE(20),3)
+  cli('noise','cup.wav','noise.vstpreset','--low','1600','--high','7000','--name','Dust','--guard','.3')
+  assert.equal(readPreset(read('noise.vstpreset')).name,'Dust')
+  cli('vocoder','cup.wav','air.vstpreset','--name','Air','--focus','mid')
+  assert.equal(readPreset(read('air.vstpreset')).name,'Air')
+  cli('vocode','air.vstpreset','lead.wav','shaped.wav','--seconds','1','--tone','.74','--range','6')
+  const output = readWav(read('shaped.wav'))
+  assert.equal(output.duration,1)
+  assert.equal(output.sampleRate,96000)
+  assert.equal(read('shaped.wav').readUInt16LE(20),3)
+  assert.ok(output.channels[0].some(v=>v>.003))
+  assert.ok(output.channels[0].some((v,i)=>Math.abs(v-lead.channels[0][i])>.001))
   const before = read('new.wav')
   for (const args of [['render','Reed','new.wav'], ['render','Reed','x.wav','--key','128'],
-    ['render','Reed','y.wav','--seconds','NaN'], ['fit','cup.wav','cup.json','--mode','vocal']]) {
+    ['render','Reed','y.wav','--seconds','NaN'], ['fit','cup.wav','cup.json','--mode','vocal'],
+    ['render','Reed','bad.wav','--rate','0'], ['render','Reed','bad.wav','--format','bad'],
+    ['vocode','Reed','cup.wav','bad.wav'], ['vocode','air.vstpreset','cup.wav','bad.wav','--stereo','1.1'],
+    ['noise','cup.wav','bad.json','--guard','-1'], ['vocoder','cup.wav','bad.json','--focus','other'],
+    ['unpack','Porcelain','design.json'], ['fit','cup.wav','test.json','--quality','tiny']]) {
     const result = spawnSync(bin,args,{cwd})
     assert.equal(result.status, 1)
   }
