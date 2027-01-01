@@ -77,6 +77,8 @@ Play `texture.wav` alongside `body.wav` from the same frame. The stereo float32 
 
 Align your own inputs and match their levels first. Both selections need the same sample rate and number of frames. Texel reads both at their supplied levels, so a quieter mix can call for more texture. If the mix covers the selected range, the command reports that it has nothing to add and writes no file.
 
+The [playback filter](core/Spectral.h) caps the high edge at 48.5% of the sample rate. A 16 kHz recording can contain energy at 7.9 kHz, above the 7.76 kHz playback limit. If the layer renders as silence, `noise` skips the WAV. Choose a lower band or save a preset and play it at a higher rate.
+
 ## Use JavaScript
 
 Run `npm pack` in the source checkout. Install the resulting tarball in your project, substituting its path below.

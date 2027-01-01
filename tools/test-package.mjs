@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import {execFileSync, spawnSync} from 'node:child_process'
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {encodeWav, fitNoiseLayer, readWav, render, validatePatch, readPreset, presets} from '../index.mjs'
@@ -68,6 +68,25 @@ try {
   assert.deepEqual(readWav(read('layer.wav')).channels,stems)
   cli('noise','cup.wav','short.wav',...against,'--start','.1','--seconds','.2')
   assert.equal(readWav(read('short.wav')).duration,.2)
+  // This band is available in the analysis but sits above the playback
+  // filter cutoff at the original sample rate. The preset can play at 48 kHz.
+  let state = 4
+  const noise = Float32Array.from({length:16000},()=>{
+    state = Math.imul(1664525,state)+1013904223|0
+    return state/2**32
+  })
+  const half = noise.map(v=>v*.5)
+  writeFileSync(join(cwd,'top.wav'),encodeWav([noise,noise],16000))
+  writeFileSync(join(cwd,'half.wav'),encodeWav([half,half],16000))
+  const range = ['--low','7800','--high','8000']
+  for (const compare of [[],['--against','half.wav']]) {
+    const result = spawnSync(bin,['noise','top.wav','silent.wav',...range,...compare],{cwd,encoding:'utf8'})
+    assert.equal(result.status,1)
+    assert.match(result.stderr,/higher sample rate/)
+    assert.ok(!existsSync(join(cwd,'silent.wav')))
+  }
+  cli('noise','top.wav','top.vstpreset',...range,'--against','half.wav')
+  assert.ok(render(readPreset(read('top.vstpreset')),{sampleRate:48000})[0].some(v=>Math.abs(v)>.01))
   cli('vocoder','cup.wav','air.vstpreset','--name','Air','--focus','mid')
   assert.equal(readPreset(read('air.vstpreset')).name,'Air')
   cli('vocode','air.vstpreset','lead.wav','shaped.wav','--seconds','1','--tone','.74','--range','6')

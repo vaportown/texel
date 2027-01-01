@@ -21,7 +21,8 @@ texel render PATCH OUTPUT.wav [--seconds S] [--key MIDI] [--velocity 0..1] [--ga
              [--rate HZ] [--format pcm16|pcm24|float32]
 
 PATCH can be a factory name, a Texel JSON file, or a .vstpreset.
-For fit, vocoder, noise, design, and preset, use .texel.json or .vstpreset for OUTPUT.
+For fit, vocoder, design, and preset, use .texel.json or .vstpreset for OUTPUT.
+Noise also accepts .wav.
 Fit reads up to 30 seconds. Choose compact for the eight-second TXL1 model.
 With detailed fitting, --key-time 1 plays an octave up in half the time.
 Vocoder captures 24 noise bands. Vocode transfers their movement to up to
@@ -104,6 +105,9 @@ function main([command, ...args]) {
       if (/\.wav$/i.test(output)) {
         const audio = render(patch,{sampleRate,seconds:channels[0].length/sampleRate})
         for (const side of audio) for (let i = 0; i < side.length; ++i) side[i] *= gain
+        if (!audio.some(side=>side.some(v=>v!==0))) {
+          throw Error('The noise layer is silent at ' + sampleRate + ' Hz. Choose a lower band or save a preset and play it at a higher sample rate.')
+        }
         data = encodeWav(audio,sampleRate,{format:'float32'})
       }
     } else if (command === 'vocoder') patch = fitVocoder(channels,sampleRate,controls)
