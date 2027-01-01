@@ -4,7 +4,7 @@ import {execFileSync, spawnSync} from 'node:child_process'
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
-import {readWav, validatePatch, readPreset, presets} from '../index.mjs'
+import {encodeWav, fitNoiseLayer, readWav, render, validatePatch, readPreset, presets} from '../index.mjs'
 
 const cwd = mkdtempSync(join(tmpdir(), 'texel-install-'))
 const read = file => readFileSync(join(cwd,file))
@@ -56,6 +56,18 @@ try {
   assert.equal(read('lead.wav').readUInt16LE(20),3)
   cli('noise','cup.wav','noise.vstpreset','--low','1600','--high','7000','--name','Dust','--guard','.3')
   assert.equal(readPreset(read('noise.vstpreset')).name,'Dust')
+  const take = readWav(read('cup.wav')).channels
+  const partial = take.map(x => x.map((v,i)=>i < 12000 ? 0 : v))
+  writeFileSync(join(cwd,'mix.wav'),encodeWav(partial,48000,{format:'float32'}))
+  const extra = fitNoiseLayer(take,partial,48000,{low:1600,high:7000})
+  const against = ['--low','1600','--high','7000','--against','mix.wav']
+  cli('noise','cup.wav','layer.vstpreset',...against)
+  assert.deepEqual(readPreset(read('layer.vstpreset')),extra.patch)
+  cli('noise','cup.wav','layer.wav',...against)
+  const stems = render(extra.patch,{seconds:.8}).map(x=>x.map(v=>v*extra.gain))
+  assert.deepEqual(readWav(read('layer.wav')).channels,stems)
+  cli('noise','cup.wav','short.wav',...against,'--start','.1','--seconds','.2')
+  assert.equal(readWav(read('short.wav')).duration,.2)
   cli('vocoder','cup.wav','air.vstpreset','--name','Air','--focus','mid')
   assert.equal(readPreset(read('air.vstpreset')).name,'Air')
   cli('vocode','air.vstpreset','lead.wav','shaped.wav','--seconds','1','--tone','.74','--range','6')
@@ -71,6 +83,10 @@ try {
     ['render','Reed','bad.wav','--rate','0'], ['render','Reed','bad.wav','--format','bad'],
     ['vocode','Reed','cup.wav','bad.wav'], ['vocode','air.vstpreset','cup.wav','bad.wav','--stereo','1.1'],
     ['noise','cup.wav','bad.json','--guard','-1'], ['vocoder','cup.wav','bad.json','--focus','other'],
+    ['noise','cup.wav','covered.wav','--against','cup.wav'],
+    ['noise','cup.wav','wrong-rate.wav','--against','lead.wav'],
+    ['noise','cup.wav','short-mix.wav','--against','short.wav'],
+    ['noise','cup.wav','new.wav',...against],
     ['unpack','Porcelain','design.json'], ['fit','cup.wav','test.json','--quality','tiny']]) {
     const result = spawnSync(bin,args,{cwd})
     assert.equal(result.status, 1)

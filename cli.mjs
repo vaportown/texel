@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 import {closeSync, constants, fstatSync, openSync, readSync, writeFileSync} from 'node:fs'
 import {parseArgs} from 'node:util'
-import {bounce, catalog, compactPatch, design, encodeWav, extractNoise, fit, fitVocoder, presets, readDesign,
+import {bounce, catalog, compactPatch, design, encodeWav, extractNoise, fit, fitNoiseLayer, fitVocoder, presets, readDesign,
   readPreset, readWav, render, validatePatch, vocode, vstPreset} from './index.mjs'
 
 const help = `texel presets
@@ -10,7 +10,7 @@ texel fit INPUT.wav OUTPUT [--start S] [--seconds S] [--mode hit|note|texture]
           [--root MIDI] [--key-time 0..1] [--name NAME] [--seed N] [--quality detailed|compact]
 texel vocoder MODULATOR.wav OUTPUT [--start S] [--seconds S] [--name NAME] [--seed N]
               [--focus full|bass|mid|treble|attack]
-texel noise INPUT.wav OUTPUT [--start S] [--seconds S] [--name NAME] [--seed N]
+texel noise INPUT.wav OUTPUT [--against MIX.wav] [--start S] [--seconds S] [--name NAME] [--seed N]
             [--low HZ] [--high HZ] [--bands 1..24] [--guard 0..1] [--window S]
 texel vocode PATCH CARRIER.wav OUTPUT.wav [--start S] [--seconds S]
              [--tone 0..1] [--dynamics 0..1] [--stereo 0..1] [--range 0..24]
@@ -30,6 +30,10 @@ Range limits band gain and overall gain separately in dB. Stereo can move
 more level between channels. Use --range 0 to bypass all corrections.
 Noise isolates a texture between two frequencies. Guard turns down sustained
 tones. Window sets the measurement time in seconds from 0.005 to 0.12.
+Use --against with an aligned, level-matched WAV to reduce the noise where
+the mix covers those frequencies. Both selections need the same sample rate
+and length. For noise, a .wav output saves the layer as stereo float32 with
+the measured trim applied. A fully covered range produces no file.
 Unpack opens a detailed patch as editable curves. Design builds a patch from them.
 Render writes stereo PCM24 at 48 kHz. It includes the release and effects
 unless --seconds sets an exact length. Use a new path for each output.`
@@ -66,7 +70,7 @@ function main([command, ...args]) {
     return
   }
   const keys = command === 'vocoder' ? ['start','seconds','name','seed','focus'] :
-    command === 'noise' ? ['start','seconds','name','seed','low','high','bands','guard','window'] :
+    command === 'noise' ? ['start','seconds','name','seed','low','high','bands','guard','window','against'] :
     command === 'vocode' ? ['start','seconds','tone','dynamics','stereo','range'] :
     command === 'fit' ? ['start', 'seconds', 'mode', 'root', 'key-time', 'name', 'seed', 'quality'] :
     command === 'render' ? ['seconds', 'key', 'velocity', 'gate', 'rate', 'format'] : []
@@ -77,7 +81,7 @@ function main([command, ...args]) {
     !['fit','vocoder','vocode','noise','preset','render','design','unpack'].includes(command)) throw Error(help)
   const path = positionals[0], output = positionals.at(-1)
   for (const [k, v] of Object.entries(values)) {
-    if (['mode','name','format','quality','compact','focus'].includes(k)) continue
+    if (['mode','name','format','quality','compact','focus','against'].includes(k)) continue
     if (!v.trim() || !Number.isFinite(Number(v))) throw Error('Choose a number for --' + k + '.')
     values[k] = Number(v)
   }
@@ -85,8 +89,24 @@ function main([command, ...args]) {
   if (command === 'fit' || command === 'vocoder' || command === 'noise') {
     const {start, seconds, quality = 'detailed', 'key-time':keyTime, ...controls} = values
     const {channels, sampleRate} = readWav(input(path, 128), {start, seconds, quality})
-    if (command === 'noise') ({patch,gain} = extractNoise(channels,sampleRate,controls))
-    else if (command === 'vocoder') patch = fitVocoder(channels,sampleRate,controls)
+    if (command === 'noise') {
+      const {against,...settings} = controls
+      let layer
+      if (against === undefined) layer = extractNoise(channels,sampleRate,settings)
+      else {
+        const mix = readWav(input(against,128),{start,seconds,quality})
+        if (mix.sampleRate !== sampleRate) throw Error('Use the same sample rate for the reference and the mix.')
+        layer = fitNoiseLayer(channels,mix.channels,sampleRate,settings)
+        if (!layer) throw Error('No noise to add in this range. Try a different selection or frequency range.')
+      }
+      patch = layer.patch
+      gain = layer.gain
+      if (/\.wav$/i.test(output)) {
+        const audio = render(patch,{sampleRate,seconds:channels[0].length/sampleRate})
+        for (const side of audio) for (let i = 0; i < side.length; ++i) side[i] *= gain
+        data = encodeWav(audio,sampleRate,{format:'float32'})
+      }
+    } else if (command === 'vocoder') patch = fitVocoder(channels,sampleRate,controls)
     else patch = fit(channels,sampleRate,{...controls,quality,keyTime})
   } else if (command === 'design') {
     const definition = input(path,16)
@@ -116,12 +136,17 @@ function main([command, ...args]) {
   } else if (command === 'unpack') {
     if (!/\.json$/i.test(output)) throw Error('Use a .json output file.')
     data = JSON.stringify(readDesign(patch),null,2) + '\n'
-  } else if (/\.vstpreset$/i.test(output)) data = vstPreset(patch)
-  else if (/\.json$/i.test(output)) data = JSON.stringify(patch) + '\n'
-  else throw Error('Use a .texel.json or .vstpreset output file.')
+  } else if (data === undefined) {
+    if (/\.vstpreset$/i.test(output)) data = vstPreset(patch)
+    else if (/\.json$/i.test(output)) data = JSON.stringify(patch) + '\n'
+    else throw Error('Use a .texel.json or .vstpreset output file.')
+  }
   writeFileSync(output, data, {flag: 'wx', mode: 0o600})
   console.log(patch.name + ' (' + patch.mode + ') → ' + output)
-  if (gain !== undefined) console.log('Approximate source trim ' + (20*Math.log10(gain)).toFixed(2) + ' dB')
+  if (gain !== undefined) {
+    const label = /\.wav$/i.test(output) ? 'Applied trim ' : 'Approximate source trim '
+    console.log(label + (20*Math.log10(gain)).toFixed(2) + ' dB')
+  }
 }
 
 try { main(process.argv.slice(2)) }

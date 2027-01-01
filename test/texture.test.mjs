@@ -69,3 +69,74 @@ test('a short take and invalid noise controls have bounded outcomes', () => {
   }
   assert.throws(()=>texel.extractNoise([new Float32Array(320)],8000),/audible/)
 })
+
+test('a texture layer skips energy already present in each channel', () => {
+  const x = noise(rate)
+  const y = x.map(v=>-.75*v)
+  const left = x.map((v,i)=>i < rate/2 ? v : 0)
+  const right = y.map((v,i)=>i < rate/2 ? 0 : v)
+  const copy = [left.slice(),right.slice()]
+  const options = {low:7200,high:14400,seed:42,bands:8,window:.012}
+  const result = texel.fitNoiseLayer([x,y],[left,right],rate,options)
+  assert.deepEqual([left,right],copy)
+  assert.ok(result)
+  const {patch:p,gain} = result
+  assert.deepEqual(texel.readPreset(texel.vstPreset(p)),p)
+  const [l,r] = texel.render(p,{sampleRate:rate})
+  const early = v=>gain*rms(v.subarray(2000,20000))
+  const late = v=>gain*rms(v.subarray(28000,46000))
+  const target = Math.sqrt(7200/24000/3)
+  assert.ok(early(l)<.005*target && late(r)<.005*target)
+  assert.ok(Math.abs(early(r)/target-.75)<.08 && Math.abs(late(l)/target-1)<.1)
+})
+
+test('an empty mix gets the extracted noise and a complete mix needs no layer', () => {
+  const x = noise(8000), blank = new Float32Array(x.length)
+  const complete = texel.extractNoise([x],8000)
+  const empty = texel.fitNoiseLayer([x],[blank],8000)
+  assert.deepEqual(empty,complete)
+  assert.equal(texel.fitNoiseLayer([x],[x],8000),null)
+  assert.equal(texel.fitNoiseLayer([x],[x.map(v=>2*v)],8000),null)
+  assert.equal(texel.fitNoiseLayer([blank],[x],8000),null)
+  assert.throws(()=>texel.fitNoiseLayer([x],[blank.subarray(1)],8000))
+  assert.throws(()=>texel.fitNoiseLayer([x],[x],8000,{bands:32}))
+  assert.throws(()=>texel.fitNoiseLayer([x],[],8000))
+  assert.throws(()=>texel.fitNoiseLayer([x],[x],8000,{mix:0}))
+  assert.throws(()=>texel.fitNoiseLayer([x],[x],8000,{seed:0}),/seed/)
+  assert.throws(()=>texel.fitNoiseLayer([x],[x],8000,{name:''}),/name/)
+})
+
+test('a covered band stays quiet while a different band contributes to both channels', () => {
+  const length = 24000
+  const tone = hz=>Float64Array.from({length},(_,i)=>.4*Math.sin(i*2*Math.PI*hz/rate))
+  const top = tone(11000), bottom = tone(3000)
+  const mix = [bottom,bottom.map(v=>-v)]
+  const x = bottom.map((v,i)=>v+top[i])
+  const settings = {low:1000,high:13000,bands:3,window:.03,guard:0}
+  const {patch:p,gain} = texel.fitNoiseLayer([x,x.map(v=>-v)],mix,rate,settings)
+  const {noise:tracks} = texel.readDesign(p)
+  function center({points}) {
+    const j = points.findIndex(([t])=>t>=.5)
+    const [start,a] = points[j-1], [end,b] = points[j]
+    return a+(b-a)*(.5-start)/(end-start)
+  }
+  assert.ok(center(tracks[0])<.002 && center(tracks[2])>.68)
+  const [l,r] = texel.render(p,{sampleRate:rate})
+  assert.ok(rms(l.map((v,i)=>v+r[i]))<.01*rms(l))
+  assert.ok(Math.abs(gain*rms(l)/rms(top)-1)<.12)
+})
+
+test('noise layers stay on the input clock across rates with a covered interval', () => {
+  for (const sr of [8000,11025,44100,96000,192000]) {
+    const n = Math.round(sr*.35)
+    const x = noise(n)
+    const filled = x.map((v,i)=>i<n*.42 ? .5*v : v)
+    const opt = {guard:0,window:.006,bands:16}
+    const {patch:p,gain} = texel.fitNoiseLayer([x],[filled],sr,opt)
+    const [y] = texel.render(p,{sampleRate:sr})
+    assert.equal(y.length,x.length)
+    assert.ok(y.every(Number.isFinite))
+    assert.ok(gain*rms(y.subarray(0,n*.3))>.03)
+    assert.ok(gain*rms(y.subarray(n*.8))<.0001)
+  }
+})

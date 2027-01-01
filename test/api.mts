@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {fit, fitAsync, fitWithPreview, fitVocoder, freezeVocoder, vocode, extractNoise, design, readDesign, bounce, exportWav, extendPatch, compactPatch, createEngine,
+import {fit, fitAsync, fitWithPreview, fitVocoder, freezeVocoder, vocode, extractNoise, fitNoiseLayer, design, readDesign, bounce, exportWav, extendPatch, compactPatch, createEngine,
   createTexel, presets, catalog, parameters, readWav, encodeWav, validatePatch,
   type CompactPatch, type DetailedPatch, type FitOptions, type Stereo} from '@vaportown/texel'
 
@@ -31,6 +31,11 @@ const trim: number = layer.gain
 const shaped: Stereo = vocode(pair,48000,control,{tone:.6,dynamics:.5,stereo:.3,range:7})
 const mix = freezeVocoder(pair,48000,control)
 const stems64 = pair.map(x=>Float64Array.from(x))
+const extra = fitNoiseLayer(pair,stems64,48000,{bands:14})
+if (extra) {
+  const addition: DetailedPatch = extra.patch
+  const gain: number = extra.gain
+}
 const fx64: [Float64Array,Float64Array] = mix.applyStem(stems64)
 const pass64: [Float64Array,Float64Array] = freezeVocoder(fx64,48000,control).output
 const next64: [Float64Array,Float64Array] = vocode(pass64,48000,control)
