@@ -78,29 +78,84 @@ browser dials. The [host bridge](Panel.mm) brackets each drag with
 
 ## Package for macOS
 
+Build the universal plug-in with its validator first. Use a private build
+directory on a local Mac volume that supports hard links. The commands
+below run from the repository root. They create a per-user disk image and
+an optional system installer without installing either.
+
 ```sh
+bash plugin/package-mac.sh --local-dmg
 bash plugin/package-mac.sh --local
-(cd build/vst3 && shasum -a 256 -c Texel-0.2.0-macOS-local.pkg.sha256)
+(cd build/vst3 && shasum -a 256 -c Texel-0.2.0-macOS-local.dmg.sha256)
+node --test plugin/package-release.test.mjs
 ```
 
-The local installer contains an ad hoc signed build for development. The
-script checks the staged plug-in and compares the unpacked payload. The
-installer targets `/Library/Audio/Plug-Ins/VST3/Texel.vst3`. Running the
-packaging script does not install it. Both scripts accept a final argument
-to select a fresh build directory and refuse to replace a package.
+Local builds have ad hoc signatures. Keep them for development. The script
+validates a copy of both plug-in slices, checks the class ID and licenses,
+runs the Steinberg validator, and compares the mounted or extracted plug-in
+byte for byte. It also runs `texel-check` and compares native and web renders.
+Disk images mount read-only without opening Finder.
+The test suite uses synthetic certificates and mock Apple tools.
 
-For distribution, use a fresh build, set `APPLE_DEVELOPER_ID` and
-`APPLE_INSTALLER_ID` to the full Developer ID Application and Installer
-identities for one team, and set `NOTARY_PROFILE` to the saved Keychain
-profile for `notarytool`. Run `bash plugin/package-mac.sh --release`.
-The script signs the plug-in and installer, submits the package to Apple,
-checks acceptance, staples the ticket, and verifies it with Gatekeeper.
-Publish only the resulting `Texel-0.2.0-macOS.pkg` and its `.sha256` file.
+For a separate packaging folder, export `VST3_BUNDLE` with the path to
+the built `Texel.vst3` and `VST3_TOOLS` with the build directory containing
+`bin/Release/validator`, `texel-check`, and `Steinberg-LICENSE.txt`. Pass the fresh output directory as the final
+argument to each command. Keep the selected inputs and output folder
+together for recovery.
 
-If notarization stalls, the hidden `.Texel-0.2.0-macOS.pkg.notary` directory
-under the build directory holds the candidate and request records. Check the
-submission ID in `request.plist` with `xcrun notarytool info` or consult
-`xcrun notarytool history` before retrying. Keep this directory private.
+### Release a disk image
+
+On an authorized release Mac, export `APPLE_DEVELOPER_ID` with a full
+Developer ID Application identity or its 40-digit SHA-1 certificate
+identifier. For a SHA-1 identifier, also export `APPLE_TEAM_ID` with the
+10-character team ID. Export `NOTARY_PROFILE` with the name of a saved
+Keychain profile for `notarytool`. This path needs only the Application
+identity.
+
+```sh
+bash plugin/package-mac.sh --sign-dmg
+bash plugin/package-mac.sh --release-dmg
+bash plugin/package-mac.sh --verify-dmg
+```
+
+`--sign-dmg` signs the hardened plug-in and disk image with a secure
+timestamp and keeps the candidate private. `--release-dmg` signs if needed,
+submits the image once, and waits up to 30 minutes. It checks the submission
+ID and SHA-256 against Apple's decision, staples a copy, validates the
+ticket, and asks Gatekeeper to assess the image. `--verify-dmg` checks the
+packaged copy again. After release review and a test on a separate Mac,
+distribute only `Texel-0.2.0-macOS.dmg` and its `.sha256` file.
+
+To install, quit the audio host and open the disk image. In Finder, choose
+**Go > Go to Folder** and enter `~/Library/Audio/Plug-Ins/VST3/`. Create
+the folder if needed. Back up any earlier version, drag `Texel.vst3` into
+the folder, and eject the disk image. Reopen the host and rescan. Keep
+one copy across all plug-in search paths.
+
+### Resume a submission
+
+```sh
+bash plugin/package-mac.sh --resume-dmg
+```
+
+The resume command reuses the saved ID and never uploads. Keep the hidden
+release receipt and the private signing folder printed by the script. If
+the upload response was lost, find the ID with
+`xcrun notarytool history --keychain-profile "$NOTARY_PROFILE"` and pass
+`NOTARY_ID="$submission_id"` to the resume command. The service must
+confirm the exact candidate digest before the script adopts that ID.
+If no record exists, confirm there is no pending upload before starting
+in a fresh directory. For a rejection, inspect `notarization.json`, correct
+the cause, and package a new build.
+
+### Release a system installer
+
+Use the same commands without the `-dmg` suffix. Export
+`APPLE_INSTALLER_ID` with the full Developer ID Installer identity for
+the same team. The installer targets
+`/Library/Audio/Plug-Ins/VST3/Texel.vst3`. The script rejects installer
+scripts and relocation. Verify an upgrade on a disposable Mac before
+publishing `Texel-0.2.0-macOS.pkg` and its `.sha256` file.
 
 ## Build on Linux
 
