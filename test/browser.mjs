@@ -4,6 +4,7 @@ import {createRequire} from 'node:module'
 import {readFileSync, realpathSync} from 'node:fs'
 import {chromium, webkit} from 'playwright-core'
 import {catalog, encodeWav, presets, readPreset, readWav} from '../index.mjs'
+import {checkDials} from './dials.mjs'
 
 const {registry, server} = createRequire(import.meta.url)('playwright-core/lib/coreBundle')
 async function launch(type) {
@@ -39,6 +40,7 @@ for (const type of [chromium, webkit]) {
   let context
   try {
     context = await browser.newContext({offline: true, acceptDownloads: true})
+    await checkDials(context, type.name(), shots)
     const page = await context.newPage()
     page.setDefaultTimeout(10000)
     const errors = []

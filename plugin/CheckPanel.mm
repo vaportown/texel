@@ -64,6 +64,44 @@ bool js(WKWebView* page, NSString* script) {
     return success;
 }
 
+// A detached NSView has no system mouse. Send pointer events through the
+// same inputs as a click, stubbing only WebKit's physical capture operation.
+bool checkDials(WKWebView* page) {
+    return js(page, [NSString stringWithUTF8String:R"JS((() => {
+        const editor = document.querySelector('texel-editor')
+        const root = editor.shadowRoot
+        const input = i => root.querySelector('input[data-id="' + i + '"]')
+        for (const tab of root.querySelectorAll('[data-page]')) {
+            tab.click()
+            const knobs = root.querySelectorAll('.rack:not([hidden]) .knob canvas')
+            if (knobs.length !== 7 || ![...knobs].every(canvas => {
+                const rect = canvas.getBoundingClientRect()
+                return rect.width > 50 && rect.top > 0 && rect.bottom < innerHeight &&
+                    canvas.getContext('2d').getImageData(72,72,1,1).data[3] === 255 &&
+                    !canvas.parentElement.querySelector('svg,.disc')
+            })) return false
+        }
+        root.querySelector('[data-page="0"]').click()
+        window.stroke = (id, type, pixels = 0) => {
+            const control = input(id)
+            control.setPointerCapture = () => {}
+            control.dispatchEvent(new PointerEvent(type, {
+                pointerId: 41, clientX: 200, clientY: 300 - pixels, shiftKey: true,
+                button: 0, buttons: 1, bubbles: true, cancelable: true,
+            }))
+            return true
+        }
+        window.pointsAt = value => {
+            const knob = input(2).parentElement.querySelector('canvas')
+            const angle = 1.5 * Math.PI * (value - .5)
+            const x = Math.floor(72 + 34 * Math.sin(angle)), y = Math.floor(72 - 34 * Math.cos(angle))
+            const [r,g,b,a] = knob.getContext('2d').getImageData(x, y, 1, 1).data
+            return editor.values[2] === value && r > 230 && g > 220 && b > 210 && a === 255
+        }
+        return root.querySelectorAll('.knob canvas').length === 35
+    })())JS"]);
+}
+
 double peak(IAudioProcessor* processor) {
     float left[500]{}, right[500]{};
     float* channels[2]{left, right};
@@ -120,6 +158,7 @@ void checkPanel(IEditController* controller, IAudioProcessor* processor) {
                              "return option?.value==='-1' && option.textContent===`A'\"<b>name</b>&B` && "
                              "root.querySelector('input[data-id=\"2\"]').valueAsNumber===.25 })()");
         }, "Imported patch or host parameter did not reach the editor");
+        REQUIRE(checkDials(page) && js(page, @"pointsAt(.25)"));
         REQUIRE(js(page,
             @"(() => { const el=document.querySelector('texel-editor'), root=el.shadowRoot;"
              "const input=root.querySelector('input[data-id=\"2\"]');"
@@ -164,6 +203,44 @@ void checkPanel(IEditController* controller, IAudioProcessor* processor) {
         REQUIRE(listener->valid && controller->getParamNormalized(texel::Drift) == .25);
         listener->expected = texel::Color;
         listener->expectedValue = .75;
+        REQUIRE(controller->setParamNormalized(texel::Color, .25) == kResultOk);
+        REQUIRE(js(page, @"document.querySelector('texel-editor').page(0); true"));
+        waitFor([&] { return js(page, @"pointsAt(.25)"); }, "Host color did not redraw");
+        // Two views of one controller can have different pages and pointer
+        // ownership. Automation reaches the idle view without echoing an edit.
+        auto peer = owned(controller->createView(ViewType::kEditor));
+        NSView* sibling = [[NSView alloc] initWithFrame:parent.bounds];
+        REQUIRE(peer && peer->attached((__bridge void*)sibling, kPlatformTypeNSView) == kResultOk);
+        auto* other = (WKWebView*)sibling.subviews.firstObject;
+        waitFor([&] {
+            return !other.loading && js(other, @"document.querySelector('texel-editor')?.values?.[2] === .25");
+        }, "Second editor did not receive the patch");
+        REQUIRE(checkDials(other) && js(other, @"pointsAt(.25)"));
+        const auto changes = listener->changes;
+        REQUIRE(js(page, @"stroke(2,'pointerdown') && stroke(2,'pointermove',500) && pointsAt(.75)"));
+        waitFor([&] {
+            return listener->changes == changes + 1 && js(other, @"pointsAt(.75)");
+        }, "Drag did not reach the second editor");
+        REQUIRE(listener->valid && listener->starts == 4 && listener->ends == 3);
+        REQUIRE(controller->getParamNormalized(texel::Color) == .75);
+        REQUIRE(controller->setParamNormalized(texel::Color, .125) == kResultOk);
+        waitFor([&] {
+            return js(page, @"texelDisplay.values[2] === .125") && js(other, @"pointsAt(.125)");
+        }, "Host automation did not reach both editors");
+        REQUIRE(js(page, @"pointsAt(.75) && stroke(2,'pointercancel')"));
+        waitFor([&] {
+            return listener->ends == 4 && js(page, @"pointsAt(.125)");
+        }, "Cancelled drag did not release the display to automation");
+        REQUIRE(listener->valid && listener->changes == changes + 1);
+        REQUIRE(peer->removed() == kResultOk && !sibling.subviews.count);
+        REQUIRE(js(page, @"stroke(2,'pointerdown'); dispatchEvent(new Event('blur')); true"));
+        waitFor([&] { return listener->ends == 5; }, "Unbalanced gesture on blur");
+        REQUIRE(listener->valid && listener->changes == changes + 1);
+        listener->expectedValue = .5;
+        REQUIRE(js(page, @"document.querySelector('texel-editor').shadowRoot.querySelector('input[data-id=\"2\"]')"
+                          ".dispatchEvent(new MouseEvent('dblclick')); pointsAt(.5)"));
+        waitFor([&] { return listener->ends == 6; }, "Double click did not reset color");
+        REQUIRE(listener->valid && controller->getParamNormalized(texel::Color) == .5);
         REQUIRE(js(page,
             @"(() => { const send=x=>window.webkit.messageHandlers.texel.postMessage(x);"
              "send([2, -1, 1]);send([2, true, 1]);send([2, '1', 1]);send([8, 10000, 1]);"
@@ -184,7 +261,7 @@ void checkPanel(IEditController* controller, IAudioProcessor* processor) {
         REQUIRE(js(page, @"document.querySelector('texel-editor').shadowRoot.querySelector('[data-key=\"60\"]')"
                           ".dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); true"));
         waitFor([&] { return peak(processor) > 0; }, "Silent preview key");
-        REQUIRE(js(page, @"window.webkit.messageHandlers.texel.postMessage([2,.5,0]); true"));
+        REQUIRE(js(page, @"stroke(2,'pointerdown')"));
         const int ends = listener->ends;
         waitFor([&] { return listener->starts > ends; }, "Missing gesture before close");
         REQUIRE(view->removed() == kResultOk && !parent.subviews.count);
@@ -192,8 +269,14 @@ void checkPanel(IEditController* controller, IAudioProcessor* processor) {
         for (int i = 0; i < 30; ++i) peak(processor);
         REQUIRE(peak(processor) == 0);
         REQUIRE(view->attached((__bridge void*)parent, kPlatformTypeNSView) == kResultOk);
+        page = (WKWebView*)parent.subviews.firstObject;
+        waitFor([&] {
+            return !page.loading && js(page, @"document.querySelector('texel-editor')?.factory === 2");
+        }, "Reopened editor did not restore the factory patch");
+        REQUIRE(checkDials(page));
         REQUIRE(view->removed() == kResultOk && !parent.subviews.count);
         REQUIRE(controller->setComponentHandler(nullptr) == kResultOk);
-        std::cout << "Offscreen panel passed host recall, gesture, preset, preview, detach, and reopen tests.\n";
+        std::cout << "Offscreen panel passed 35 Blood dials, drag, automation, cancellation, two views, "
+                     "recall, preset, preview, detach, and reopen tests.\n";
     }
 }

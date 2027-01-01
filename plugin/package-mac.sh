@@ -40,6 +40,7 @@ archs=$(lipo -archs "$bundle/Contents/MacOS/Texel")
 [[ $(xcrun vtool -show-build "$bundle/Contents/MacOS/Texel" | grep -c 'minos 13\.0$') == 2 ]] || fail 'Expected both slices to target macOS 13.'
 resources="$bundle/Contents/Resources"
 cmp "$resources/Texel-LICENSE.txt" "$here/../LICENSE"
+cmp "$resources/Blood-LICENSE.txt" "$here/blood/Blood-LICENSE.txt"
 cmp "$resources/Steinberg-LICENSE.txt" "$out/Steinberg-LICENSE.txt"
 grep -q '544558454C314A7D996C8D734EC251A3' "$resources/moduleinfo.json"
 

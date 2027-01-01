@@ -14,6 +14,15 @@ decay under a held key, switch off **Loop** on the Keys tab. At full
 **Key speed**, playing an octave higher doubles the speed and raises
 the pitched and noisy parts of the sound together.
 
+Drag up or right to turn a dial. **Tune** moves in semitones.
+Hold Shift for fine adjustments, including pitches between semitones.
+Double-click a continuous dial to reset it. Click **Loop** to switch it
+on or off. With a dial focused, use the arrow keys for single steps.
+
+Tune and Color light up from their center marks. The other dials fill
+clockwise. While you drag, the pointer controls that dial and the host
+can automate the others. Releasing the pointer restores the host value.
+
 ## Build on macOS
 
 Run these commands from the repository root with Xcode, CMake 3.25 or later,
@@ -38,6 +47,34 @@ and leave audio devices alone.
 To try the build in a DAW, copy `build/vst3/VST3/Release/Texel.vst3` to
 `~/Library/Audio/Plug-Ins/VST3/` and rescan plug-ins. Use one copy per
 machine to avoid conflicts with the system installer.
+
+## Change the Mac dials
+
+The Mac build verifies and embeds the [compiled dials](blood/dials.wasm).
+You only need Blood 0.0.29 and `wasm-ld` on your path to rebuild them.
+Run these commands from the repository root after changing
+[the renderer](blood/dials.blood).
+
+```sh
+sh plugin/blood/build.sh
+node --test test/dials.test.mjs
+npm run test:browser
+```
+
+The first command runs the Blood checks offline and updates the module
+and [checksums](blood/SHA256SUMS). Include both with source changes.
+The browser test needs the [Playwright builds](../AGENTS.md). It drags
+outside a dial and checks the browser controls with WebAssembly disabled.
+Rebuild the plug-in and run `texel-check` with `--editor` to inspect all
+35 dials, two views of one controller, host automation, and interruptions.
+
+Each editor has a separate Blood WebAssembly instance. It computes values
+from pointer movement and paints the visible dials into a shared scratch
+buffer. [The adapter](blood/adapter.js) copies each tile into a canvas.
+The [editor](../web/editor.js) supplies the text, focus, preset browser,
+spectrum, and keyboard. If WebKit disables WebAssembly, it draws the
+browser dials. The [host bridge](Panel.mm) brackets each drag with
+`beginEdit` and `endEdit`. The C++ processor renders audio independently.
 
 ## Package for macOS
 
@@ -100,3 +137,4 @@ The processor interpolates continuous host automation between sample
 offsets. Mode and Loop step at the event offset and affect new voices.
 The same [C++ renderer](../core/Texel.h) handles voice smoothing in native
 and WebAssembly builds. The bundle includes the Texel and Steinberg licenses.
+The Mac bundle also includes the [Blood runtime notices](blood/Blood-LICENSE.txt).
