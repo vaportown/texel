@@ -6,12 +6,8 @@ cd "$(dirname "$0")/.."
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/bin" "$root/tools" "$root/dist/release"
-# Mismatched teams must stop before a build, signing, or a submission.
-if APPLE_DEVELOPER_ID='Developer ID Application: A' APPLE_INSTALLER_ID='Developer ID Installer: B' \
-  NOTARY_PROFILE='fixture' bash plugin/package-mac.sh --release "$root/absent" 2>"$root/log"; then
-  exit 1
-fi
-grep -q 'from the same team' "$root/log"
+# Exercise both download formats and the signing guards with a synthetic identity.
+node --test plugin/package-release.test.mjs
 cp tools/release.sh "$root/tools/"
 cd "$root"
 printf '{"version":"1.0.0"}\n' > package.json
