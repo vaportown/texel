@@ -24,6 +24,7 @@ or later and leaves the host's plug-in folders untouched.
 git clone --depth 1 --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3sdk.git ../vst3sdk
 git -C ../vst3sdk submodule update --init --depth 1 base cmake pluginterfaces public.sdk
 export VST3_SDK="$PWD/../vst3sdk"
+npm ci --ignore-scripts
 bash plugin/build-mac.sh
 build/vst3/texel-check "$PWD/build/vst3/VST3/Release/Texel.vst3" --editor
 ```

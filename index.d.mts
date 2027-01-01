@@ -65,6 +65,7 @@ export interface VocoderOptions {
   tone?: number
   dynamics?: number
   stereo?: number
+  /** Separate dB limits on tone and level. Stereo redistribution is independent. Zero bypasses all three. */
   range?: number
 }
 export interface NoiseOptions {
@@ -171,6 +172,7 @@ export interface Engine extends Instrument {
 }
 export function createEngine(patch: Patch, sampleRate?: number): Engine
 export function render(patch: Patch, options?: RenderOptions): Stereo
+/** Include release and effects. The default gate follows Time and Key speed for the selected note. */
 export function bounce(patch: Patch, options?: NoteOptions): Stereo
 
 export interface Player extends Instrument {

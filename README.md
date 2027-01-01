@@ -60,7 +60,9 @@ node cli.mjs vocode attack.vstpreset pad.wav struck.wav --seconds 1 --range 9
 node cli.mjs noise cup.wav dust.vstpreset --low 1600 --high 7000
 ```
 
-`vocode` stretches the measurements across the selected carrier and writes stereo float32 at its sample rate. `--range` caps each correction in dB. Check peaks before mixing. Play `dust.vstpreset` on its own to hear the synthesized noise between 1.6 and 7 kHz. `--guard` controls how much sustained tonal energy to reject.
+`vocode` stretches the measurements across the selected carrier and writes stereo float32 at its sample rate. `--range` caps the gain in each band and the overall level correction separately in dB. The corrections can add up. `--stereo` controls redistribution between channels independently and can change either channel by more than the range. Use `--stereo 0` to leave the balance alone or `--range 0` to bypass all processing. Check peaks before mixing.
+
+Play `dust.vstpreset` on its own to hear the synthesized noise between 1.6 and 7 kHz. `--guard` controls how much sustained tonal energy to reject.
 
 ## Use JavaScript
 

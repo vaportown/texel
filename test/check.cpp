@@ -27,7 +27,30 @@ static void repair(Bytes& b) {
     binary::put(b.data() + b.size() - 4, binary::checksum(b.data(), b.size()));
 }
 
+static void quietFilterTails() {
+    for (int effect : {Cutoff, Drive}) {
+        dsp::Shaper shape{};
+        Patch p{};
+        for (int i = 0; i < Parameters; ++i) p.params[i] = Initial[i];
+        p.params[effect] = .8f;
+        shape.reset(p.params, 48000);
+        assert(!shape.unsettled());
+        float l = 1e-12f, r = 0;
+        shape.tick(l, r, p.params, 48000);
+        assert(!shape.active() && shape.unsettled());
+        int last = -1;
+        for (int i = 0; i < 256; ++i) {
+            const bool idle = !shape.unsettled();
+            l = r = 0;
+            shape.tick(l, r, p.params, 48000);
+            if (l || r) { assert(!idle); last = i; }
+        }
+        assert(last >= 0 && !shape.unsettled());
+    }
+}
+
 int main() {
+    quietFilterTails();
     Bytes b(8);
     while (std::fread(b.data(), 1, 8, stdin) == 8) {
         const auto size = binary::word(b.data() + 4);
@@ -134,6 +157,12 @@ int main() {
         e.set(Time, std::nanf(""));
         e.on(128, .75f, 1);
         assert(!e.active());
+        float coldL[128], coldR[128];
+        for (int j = 0; j < 3; ++j) {
+            coldL[127] = coldR[127] = 1;
+            assert(!e.render(coldL, coldR, 128));
+            for (int i = 0; i < 128; ++i) assert(!coldL[i] && !coldR[i]);
+        }
         e.on(int(p.root + .5f), p.params[Sensitivity] == .5f ? 1 : .43f, 1);
         assert(e.active());
         for (int i = 0; i < 160; ++i) {

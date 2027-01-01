@@ -110,7 +110,7 @@ struct Shaper {
     Lowpass low[2];
     Saturation drive[2];
     float filtered, driven;
-    int remaining;
+    int remaining, drain;
     Controls mod;
 
     static bool engaged(const float* p) {
@@ -120,12 +120,18 @@ struct Shaper {
         mod.reset(p, rate);
         filtered = engaged(p) ? 1 : 0;
         driven = p[Drive] ? 1 : 0;
-        remaining = 0;
+        remaining = drain = 0;
         for (auto& x : low) x = {};
         for (auto& x : drive) { x = {}; x.norm = 1; }
     }
     bool active() const {
         return remaining || (filtered && (low[0].active() || low[1].active()));
+    }
+    // active() estimates audible tails. An idle rack may skip render
+    // work only when there is no filter history left, even below that
+    // threshold. The oversampling filters flush in at most 80 samples.
+    bool unsettled() const {
+        return drain || low[0].band || low[0].low || low[1].band || low[1].low;
     }
     void tick(float& l, float& r, const float* p, float rate) {
         const float speed = mod.smooth(p, Rate);
@@ -153,11 +159,13 @@ struct Shaper {
             const float boost = exp2(3*mod.smooth(p, Drive));
             if (absolute(l) + absolute(r) > 1e-8f) remaining = 80;
             else if (remaining) --remaining;
+            if (l || r) drain = 80;
+            else if (drain) --drain;
             l += driven * (drive[0].tick(l, boost) - l);
             r += driven * (drive[1].tick(r, boost) - r);
             if (!driven) {
                 for (auto& x : drive) { x = {}; x.norm = 1; }
-                remaining = 0;
+                remaining = drain = 0;
             }
         }
         const float gain = 1 - mod.smooth(p, Tremolo)*.5f*(1 + wave);

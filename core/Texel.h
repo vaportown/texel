@@ -152,7 +152,7 @@ public:
     // processing those tails to preserve sample-for-sample continuity.
     bool render(float* left, float* right, int count) {
         for (int i = 0; i < count; i++) left[i] = right[i] = 0;
-        if (!ready || (!shaper.filtered && !shaper.driven && !active())) return false;
+        if (!ready || (!shaper.unsettled() && !active())) return false;
         for (int i = 0; i < count && pending; ++i, --pending) {
             left[i] = tailL[head];
             right[i] = tailR[head];

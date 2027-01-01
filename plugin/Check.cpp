@@ -26,7 +26,6 @@
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 using namespace texel;
-using texel::plugin::Bytes;
 using texel::plugin::HostParameters;
 using texel::plugin::initial;
 
@@ -97,11 +96,11 @@ void checkDetails(IComponent* instance) {
 }
 
 void restore(IComponent* instance, const Patch& patch) {
-    Bytes bytes{};
-    REQUIRE(encode(patch, bytes.data(), bytes.size()) == bytes.size());
+    std::vector<unsigned char> bytes(encodedBytes(patch));
+    REQUIRE(encode(patch, bytes.data(), unsigned(bytes.size())) == bytes.size());
     MemoryStream stream(bytes.data(), bytes.size());
     REQUIRE(instance->setState(&stream) == kResultOk);
-    REQUIRE(state(instance) == std::vector<unsigned char>(bytes.begin(), bytes.end()));
+    REQUIRE(state(instance) == bytes);
 }
 
 void badState(IComponent* instance) {
@@ -368,6 +367,16 @@ void performance(IComponent* component, IAudioProcessor* processor, IEditControl
     buffer.play(processor, block);
     for (auto side : buffer.channels) for (int i = 0; i < block; ++i) REQUIRE(side[i] == 0);
     REQUIRE(buffer.silence == 3);
+
+    // Enabled processing cannot produce sound until a key excites it.
+    auto filtered = compact(2);
+    filtered.extended = true;
+    filtered.params[Cutoff] = .8f;
+    filtered.params[Drive] = .8f;
+    restore(component, filtered);
+    buffer.play(processor, block);
+    REQUIRE(buffer.silence == 3);
+    restore(component, compact(2));
 
     // Automating a performance control promotes an old model to TXL2.
     ParameterChanges extra;

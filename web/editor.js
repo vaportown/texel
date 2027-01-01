@@ -12,7 +12,7 @@ import {plot} from '../src/plot.mjs'
   const pages = ['Sound','Shape','Modulation','Space','Keys']
   const loop = parameters.indexOf('loop')
   const help = [
-    'Adjust the output level.', 'Shift the pitch up or down two octaves.', 'Tilt the balance toward bass or treble.',
+    'Adjust the voice level before effects. At zero, tails ring out.', 'Shift the pitch up or down two octaves.', 'Tilt the balance toward bass or treble.',
     'Vary the levels and tuning of the partials.', 'Stretch the source without changing pitch.',
     'Adjust the stereo field. Zero folds to mono.', 'Adjust the noise layer.', '',
     'Fade in each new key.', 'Set the time from peak to sustain.', 'Set the level after decay.',

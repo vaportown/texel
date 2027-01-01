@@ -3,7 +3,7 @@
 
 namespace texel {
 constexpr int Tones = 48, PartialLimit = 192, NoiseBands = 24, ToneStride = 11, HarmonicStride = 8;
-constexpr int TrackLimit = 1024, EnvelopeLimit = 2048, GainLimit = 8192;
+constexpr unsigned TrackLimit = 1024, EnvelopeLimit = 2048, GainLimit = 8192;
 constexpr unsigned MaxDetail = 2 * (3 + Tones + NoiseBands) + 10 * EnvelopeLimit + 4 * NoiseBands +
     (ToneStride * Tones + 5 * NoiseBands) * 256;
 

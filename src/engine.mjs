@@ -105,14 +105,17 @@ export function render(patch, {sampleRate = 48000, seconds = patch.duration, key
 
 /** Play one key and retain the tail. A wet delay can be silent for
  * nearly a second, so only the processor can tell us when to stop. */
-export function bounce(patch, {sampleRate = 48000, key = Math.round(patch.root), velocity = 1,
-  gate = patch.duration * 2 ** (4*patch.time-2)} = {}) {
+export function bounce(patch, {sampleRate = 48000, key = Math.round(patch.root), velocity = 1, gate} = {}) {
   const engine = createEngine(patch,sampleRate)
   const limit = Math.min(maxFrames,Math.floor(maxRender*sampleRate))
-  const trigger = Math.round(gate*sampleRate)
-  const octave = (key - patch.root) * (patch.keyTime ?? 0) / 12
+  // Match the per-key clock in Dsp.h. A transposed one-pass note can
+  // reach its first audible point after the untransposed key would end.
+  const octave = patch.mode === 'texture' ? 0 : (key - patch.root) * (patch.keyTime ?? 0) / 12
   const size = Math.max(-2,Math.min(2,4*patch.time-2-octave))
-  const body = patch.mode === 'hit' ? Math.round(patch.duration*2**size*sampleRate) : trigger
+  const duration = patch.duration*2**size
+  if (gate === undefined) gate = duration
+  const trigger = Math.round(gate*sampleRate)
+  const body = patch.mode === 'hit' ? Math.round(duration*sampleRate) : trigger
   check(Number.isFinite(gate) && trigger > 0 && trigger <= limit && body <= limit,
     'Choose a gate within 150 seconds and 23,040,000 frames.')
   engine.on(key,velocity)

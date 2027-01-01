@@ -26,7 +26,8 @@ Fit reads up to 30 seconds. Choose compact for the eight-second TXL1 model.
 With detailed fitting, --key-time 1 plays an octave up in half the time.
 Vocoder captures 24 noise bands. Vocode transfers their movement to up to
 30 seconds of a carrier and writes stereo float32 at the carrier rate.
-Range limits each level correction in dB. Leave headroom for the result.
+Range limits band gain and overall gain separately in dB. Stereo can move
+more level between channels. Use --range 0 to bypass all corrections.
 Noise isolates a texture between two frequencies. Guard turns down sustained
 tones. Window sets the measurement time in seconds from 0.005 to 0.12.
 Unpack opens a detailed patch as editable curves. Design builds a patch from them.

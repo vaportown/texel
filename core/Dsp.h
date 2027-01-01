@@ -96,7 +96,7 @@ struct Gesture {
             wheel*.5f*sine(float(vibratoPhase));
     }
     void advance(const float* p, float seconds) {
-        phase += modHz(p[Rate]) * seconds;
+        phase += double(modHz(p[Rate])) * seconds;
         phase -= int(phase);
         vibratoPhase += 5.4 * seconds;
         vibratoPhase -= int(vibratoPhase);

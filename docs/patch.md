@@ -75,7 +75,7 @@ Write time as a fraction from 0 to 1. For a free tone use `[time, Hz, left, righ
 
 | ID | Parameter | Mapping |
 | ---: | --- | --- |
-| 0 | Level | Zero mutes. Gain rises linearly to unity at 0.7 and doubles at 1. |
+| 0 | Level | Voice gain before filtering and effects. Zero lets the tails ring out. Gain rises linearly to unity at 0.7 and doubles at 1. |
 | 1 | Tune | `48v − 24` semitones |
 | 2 | Color | Spectral tilt from −12 to +12 dB |
 | 3 | Motion | Modulation depth from 0 to 200% |

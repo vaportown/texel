@@ -35,6 +35,23 @@ test('a dry one-shot plays the whole hit, independent of note length', () => {
   assert.deepEqual(bounce(sound,{gate:.02}),render(sound,{seconds:.16}))
 })
 
+test('an omitted gate follows key speed through a late attack without retiming a texture', () => {
+  const patch = design({mode:'note',duration:1,root:60,controls:{loop:0,keyTime:1},
+    envelope:[[0,0],[.72,0],[.76,.1],[1,.1]],tones:[[[0,440,1],[1,440,1]]]})
+  for (const [key,seconds] of [[48,2],[72,.5],[24,4],[96,.25]]) {
+    const [audio] = bounce(patch,{key})
+    assert.equal(audio.length,seconds*48000)
+    assert.ok(audio.some(v => Math.abs(v) > .01))
+    assert.deepEqual(audio,render(patch,{key,seconds})[0])
+  }
+  const [short] = bounce(patch,{key:48,gate:.5})
+  assert.equal(short.length,24000)
+  assert.ok(!short.some(Boolean))
+  const texture = {...patch,mode:'texture'}
+  assert.deepEqual(bounce(texture,{key:48}),bounce(texture,{key:48,gate:1}))
+  for (const gate of [null,'1',NaN]) assert.throws(()=>bounce(patch,{gate}))
+})
+
 test('PCM24 and float32 exports preserve quiet signals and channel order', () => {
   const l = Float32Array.from({length:4096},(_,i) => Math.sin(.017*i)*.000004)
   const r = Float32Array.from(l,(_,i) => .95*Math.cos(.019*i))
