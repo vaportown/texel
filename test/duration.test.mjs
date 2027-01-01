@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {compactPatch, encodeWav, fit, readPreset, readWav, render, validatePatch, vstPreset} from '../index.mjs'
+import {compactPatch, encodeWav, fit, presets, readPreset, readWav, render, validatePatch, vstPreset} from '../index.mjs'
 import {aviary, flyby, rain} from '../quality/weather.mjs'
 import {measure} from '../quality/measure.mjs'
 
@@ -78,6 +78,34 @@ test('separate streams of drops retain their stereo timing with fresh noise', ()
     const error = Math.sqrt(level.reduce((s,v,i) => s+(v-target.level[i])**2,0))
     assert.ok(error < .159 && Math.abs(side-target.side) < .05,
       JSON.stringify({seed,error,side,expected:target.side}))
+  }
+})
+
+test('a low wash under moving ice retains its stereo motion on a fresh noise draw', () => {
+  const sampleRate = 16000
+  const source = presets.find(p=>p.name === 'Frozen lake')
+  const input = render({...source,mode:'hit'},{sampleRate})
+  const fitted = fit(input,sampleRate,{...detailed,mode:'hit',root:60})
+  const patch = readPreset(vstPreset(fitted))
+  for (const seed of [7831,187311]) {
+    const output = render({...patch,seed},{sampleRate})
+    const score = measure(input,output,sampleRate,2)
+    assert.ok(score.spectrum < .23 && score.level5 < .115 && score.image < .073,
+      JSON.stringify(score))
+  }
+})
+
+test('surf retains the rise and fall of the breakers with independent spray', () => {
+  const sampleRate = 48000
+  const source = presets.find(p=>p.name === 'Headland')
+  const input = render({...source,mode:'hit'},{sampleRate})
+  const fitted = fit(input,sampleRate,{...detailed,mode:'hit',root:60})
+  const patch = readPreset(vstPreset(fitted))
+  for (const seed of [70181,3985291]) {
+    const output = render({...patch,seed},{sampleRate})
+    const score = measure(input,output,sampleRate,2)
+    assert.ok(score.spectrum < .48 && score.level5 < .145 && score.image < .09,
+      JSON.stringify(score))
   }
 })
 

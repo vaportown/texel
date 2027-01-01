@@ -32,13 +32,31 @@ These are arithmetic means for the source build with Node.js 24.22.3 on Apple si
 | Input | Model | Cases | Spectrum | Average | 5 ms | 50 ms | Bands | Image |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Single sounds](../quality/sources.mjs) | Compact | 19 | 0.6356 | 0.4990 | 0.2986 | 0.0963 | 0.4455 | 0.2867 |
-| Same sounds | Detailed | 19 | 0.1608 | 0.1016 | 0.0212 | 0.0069 | 0.0777 | 0.0143 |
+| Same sounds | Detailed | 19 | 0.1562 | 0.1006 | 0.0193 | 0.0065 | 0.0765 | 0.0135 |
 | [Pitch changes](../quality/bends.mjs) | Detailed | 36 | 0.0218 | 0.0120 | 0.0086 | 0.0063 | 0.0177 | 0.0065 |
-| [Ensembles](../quality/choir.mjs) | Detailed | 42 | 0.0232 | 0.0076 | 0.0108 | 0.0088 | 0.0196 | 0.0088 |
-| [30-second scenes](../quality/weather.mjs) | Detailed | 3 | 0.3893 | 0.1604 | 0.0543 | 0.0254 | 0.1772 | 0.0416 |
+| [Ensembles](../quality/choir.mjs) | Detailed | 42 | 0.0232 | 0.0076 | 0.0108 | 0.0088 | 0.0196 | 0.0089 |
+| [30-second scenes](../quality/weather.mjs) | Detailed | 3 | 0.3894 | 0.1605 | 0.0545 | 0.0258 | 0.1774 | 0.0420 |
 
-The 19 paired comparisons favored Detailed on every measure except the accumulated spectrum of `orbit`. Compact scored 0.0124 there and Detailed scored 0.0129. The largest detailed spectral errors came from `rain` (0.7208) and `cloth` (0.7083).
+The 19 paired comparisons favored Detailed on every measure except the accumulated spectrum of `orbit`. Compact scored 0.0124 there and Detailed scored 0.0129. The largest detailed spectral errors came from `rain` (0.7208) and `cloth` (0.6762).
 
 Six pitch fixtures and seven ensembles each use one fit across six conditions. The comparisons use the fixture generator at the target pitch and length. Four conditions play at the original duration at −12, 0, +7, and +12 semitones. The other two double the duration at the root and halve it at −5 semitones.
 
 These are development fixtures. The scores do not measure perceived similarity, identify the instruments in a mix, or predict performance on a new recording.
+
+## Check the factory sounds on other keys
+
+Play the original instrument and the fitted preset a fifth up or an octave down. Add `--factory` to include 112 comparisons from the [factory bank](../src/bank/index.mjs).
+
+```sh
+node quality/check.mjs --extended --factory --audition with-factory
+```
+
+The runner renders each sound once at its root with the effects in place, then fits that stereo recording in Detailed. For the 26 Note programs, it also renders the original program and the same fit at −12 and +7 semitones. Each render plays for the original duration in Hit mode. The runner uses the program number in each file name.
+
+| Input | Cases | Spectrum | Average | 5 ms | 50 ms | Bands | Image |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Whole bank at the root | 60 | 0.1711 | 0.0666 | 0.0310 | 0.0103 | 0.0626 | 0.0214 |
+| Note subset at the root | 26 | 0.0658 | 0.0369 | 0.0258 | 0.0132 | 0.0366 | 0.0191 |
+| Same notes at other keys | 52 | 0.4010 | 0.1570 | 0.2531 | 0.1835 | 0.3461 | 0.2051 |
+
+Compare `transpose-04-7-detailed` (Glass organ) and `transpose-59-7-detailed` (Relay room). Their spectrum errors at the higher key were 0.0592 and 0.7042. A stereo recording can preserve the beat between two ranks of an organ. From one recording, the fitter cannot always tell which parts of a layered sound should follow the key and which should keep their original pitch or timing.

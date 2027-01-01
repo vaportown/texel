@@ -2,7 +2,7 @@
 import {mkdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {parseArgs} from 'node:util'
-import {encodePatch, encodeWav, fit, readPreset, render, vstPreset} from '../index.mjs'
+import {encodePatch, encodeWav, fit, presets, readPreset, render, vstPreset} from '../index.mjs'
 import {bend, bends} from './bends.mjs'
 import {choir, ensembles} from './choir.mjs'
 import {measure} from './measure.mjs'
@@ -10,8 +10,8 @@ import {examples, source} from './sources.mjs'
 import {aviary, flyby, rain} from './weather.mjs'
 import {matchLevels} from '../src/audition.mjs'
 
-const {values:{extended, json, audition}} = parseArgs({options:{
-  extended:{type:'boolean'}, json:{type:'boolean'}, audition:{type:'string'},
+const {values:{extended, factory, json, audition}} = parseArgs({options:{
+  extended:{type:'boolean'}, factory:{type:'boolean'}, json:{type:'boolean'}, audition:{type:'string'},
 }})
 if (audition !== undefined) mkdirSync(audition)
 
@@ -58,6 +58,25 @@ if (extended) {
   for (const [name,make] of Object.entries({aviary,flyby,rain})) {
     const input = make(sampleRate,30)
     check('scenes',name,input,fit(input,sampleRate,{name,quality:'detailed'}),'detailed')
+  }
+}
+if (factory) {
+  for (const [i,program] of presets.entries()) {
+    const name = String(i+1).padStart(2,'0')
+    const {root,mode,duration} = program
+    // Keep the effects in the input. Replay the original instrument
+    // at each target key without refitting the transposed sound.
+    const play = delta => render({...program,mode:'hit'},{
+      sampleRate,seconds:duration,key:Math.round(root)+delta,
+    })
+    const input = play(0)
+    const patch = fit(input,sampleRate,{root,name:program.name,mode,quality:'detailed'})
+    check('factory',name,input,patch,'detailed')
+    if (mode === 'note') {
+      for (const delta of [-12,7]) {
+        check('transpose',name+'-'+delta,play(delta),patch,'detailed',delta)
+      }
+    }
   }
 }
 const groups = new Map()
