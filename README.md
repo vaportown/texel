@@ -64,6 +64,21 @@ node cli.mjs noise cup.wav dust.vstpreset --low 1600 --high 7000
 
 Play `dust.vstpreset` on its own to hear the synthesized noise between 1.6 and 7 kHz. `--guard` controls how much sustained tonal energy to reject.
 
+To add texture to a mix, pass its WAV to `noise --against`. Texel compares the left and right levels in each band over time. It reduces the layer where the mix already carries that energy. These commands use the fitted cup from above and set the reference velocity to bring the two examples within 0.1 dB in stereo RMS.
+
+```sh
+node cli.mjs render Porcelain target.wav --seconds .8 --velocity .72
+node cli.mjs render Cup.vstpreset body.wav --seconds .8 --format float32
+node cli.mjs noise target.wav texture.wav --against body.wav --low 1600 --high 7000
+node cli.mjs noise target.wav Texture.vstpreset --against body.wav --low 1600 --high 7000
+```
+
+Play `texture.wav` alongside `body.wav` from the same frame. The stereo float32 WAV contains the layer alone with its trim applied. The preset plays at instrument level. Use the printed trim to set its fader for a full-velocity root note.
+
+Align your own inputs and match their levels first. Both selections need the same sample rate and number of frames. Texel reads both at their supplied levels, so a quieter mix can call for more texture. If the mix covers the selected range, the command reports that it has nothing to add and writes no file.
+
+The [playback filter](core/Spectral.h) caps the high edge at 48.5% of the sample rate. A 16 kHz recording can contain energy at 7.9 kHz, above the 7.76 kHz playback limit. If the layer renders as silence, `noise` skips the WAV. Choose a lower band or save a preset and play it at a higher rate.
+
 ## Use JavaScript
 
 Run `npm pack` in the source checkout. Install the resulting tarball in your project, substituting its path below.
@@ -118,6 +133,8 @@ export function match(reference, mix, stems, rate) {
 `applyStem` uses the mix’s silence intervals so the processed tracks sum to the processed mix within floating-point precision. Use `Float64Array` channels for long chains or stems that partially cancel. The vocoder preserves the input precision. For a new balance, `apply(editedMix)` follows the new silences and keeps the measured corrections.
 
 The vocoder runs offline in JavaScript. The VST3 instrument can play the profile as a noise texture.
+
+Use `fitNoiseLayer(reference, mix, sampleRate, options)` for the comparison above. It returns `{patch, gain}` for a layer or `null` when there is nothing to add. Use `extractNoise(reference, sampleRate, options)` for the whole texture. Both accept the same [noise controls](index.d.mts). The gain is a linear multiplier for each sample of a root-key render.
 
 ## What a patch learns
 
