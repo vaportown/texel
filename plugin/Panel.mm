@@ -14,7 +14,7 @@ namespace {
 NSString* document() {
     return @"<!doctype html><meta charset=utf-8>"
             "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; "
-            "style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">"
+            "script-src 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">"
             "<style>body{margin:0;background:#111}</style><texel-editor></texel-editor>";
 }
 
@@ -32,6 +32,7 @@ bool number(id value) {
     __weak WKWebView* browser;
     NSTimer* timer;
     bool sentCatalog;
+    bool refreshValues;
     unsigned revision;
     int playing;
     float shown[texel::Parameters];
@@ -72,9 +73,10 @@ bool number(id value) {
     if (!host || !loaded) return;
     const auto state = host->display();
     const bool changed = !sentCatalog || revision != state.revision;
-    if (!changed && playing == state.playing && std::memcmp(shown, state.values, sizeof(shown)) == 0) {
+    if (!changed && !refreshValues && playing == state.playing && std::memcmp(shown, state.values, sizeof(shown)) == 0) {
         return;
     }
+    refreshValues = false;
     playing = state.playing;
     std::memcpy(shown, state.values, sizeof(shown));
     NSMutableArray* values = [NSMutableArray arrayWithCapacity:texel::Parameters];
@@ -176,12 +178,15 @@ bool number(id value) {
             host->adjust(id, float(value), 0);
             host->adjust(id, float(value), 1);
             host->adjust(id, float(value), 2);
+            refreshValues = true;
             return;
         }
         if (phase == 0 && dragging[id]) return;
         if (phase == 2 && !dragging[id]) return;
         dragging[id] = phase != 2;
         host->adjust(id, float(value), phase);
+        // Automation may have moved this dial while its pointer owned the display.
+        if (phase == 2) refreshValues = true;
     } else if (phase == 1 && value == std::floor(value) && value >= 0) {
         if (id == 8 && value < texel::FactoryCount) {
             [self finishGestures];

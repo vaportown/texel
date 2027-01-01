@@ -1,0 +1,6 @@
+Package {
+    name: "dials"
+    version: "0.1.0"
+    entry: "dials.main"
+    ffi: Ffi { symbols: ["dial_turn", "dial_geometry", "dial_paint"] }
+}

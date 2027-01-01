@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+namespace dials
+
+// Indices refer to the patch, before the host bridge reserves its event codes.
+const TUNE: i32 = 1
+const COLOR: i32 = 2
+const LOOP: i32 = 33
+const SIDE: u64 = 144
+const SWEEP: f32 = 4.71238898
+
+fn valid(id: i32, value: f32) -> bool {
+    id >= 0 && id < 36 && id != 7 && value >= 0.0 && value <= 1.0
+}
+
+fn clamp(x: f32) -> f32 { std.f32.max(0.0, std.f32.min(1.0, x)) }
+
+// Keep the origin fixed for the whole gesture, including automation callbacks.
+@export("dial_turn")
+pub fn turn(id: i32, start: f32, pixels: f32, fine: bool) -> f32 {
+    if !valid(id, start) || !std.f32.is_finite(pixels) { return -1.0 }
+    if id == LOOP { return if start < 0.5 { 1.0 } else { 0.0 } }
+    let value = clamp(start + pixels / (if fine { 1000.0 } else { 155.0 }))
+    if id == TUNE && !fine { std.f32.round(48.0 * value) / 48.0 } else { value }
+}
+
+@derive(Copy)
+struct Ink { r: f32, g: f32, b: f32 }
+
+fn gray(l: f32) -> Ink { Ink { r: l, g: l + 1.0, b: l + 4.0 } }
+
+fn blend(a: Ink, b: Ink, amount: f32) -> Ink {
+    let t = clamp(amount)
+    Ink { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }
+}
+
+// WebAssembly stores the packed word in RGBA order for ImageData.
+fn rgba(c: Ink, alpha: f32) -> u32 {
+    c.r.to_u32() | (c.g.to_u32() << 8) | (c.b.to_u32() << 16) | ((clamp(alpha) * 255.0).to_u32() << 24)
+}
+
+// A bipolar dial lights the interval from zero. Other dials fill clockwise.
+fn scale(position: f32, r: f32, origin: f32, tip: f32, light: Ink) -> u32 {
+    let edge = std.f32.min(position, 1.0 - position)
+    if edge < -0.004 { return 0 }
+    if r > 64.0 {
+        let tick = position * 16.0
+        let offset = std.f32.abs(tick - std.f32.round(tick)) * 20.0
+        let major = std.f32.abs(position * 4.0 - std.f32.round(position * 4.0)) < 0.1
+        let ink = if major { gray(174.0) } else { gray(111.0) }
+        let length = if major { 71.0 } else { 68.0 }
+        return rgba(ink, (1.6 - offset) * clamp(length - r))
+    }
+    let low = std.f32.min(tip, origin)
+    let high = std.f32.max(tip, origin)
+    let fill = clamp(0.5 + 280.0 * std.f32.min(position - low, high - position))
+    let track = blend(gray(15.0), light, fill)
+    rgba(track, clamp(3.5 - std.f32.abs(r - 60.0)) * clamp(edge * 280.0 + 0.5))
+}
+
+fn cap(x: f32, y: f32, r: f32, dx: f32, dy: f32, held: bool, light: Ink) -> u32 {
+    let shade = 55.0 - 0.16 * x - 0.37 * y
+    let face = gray(shade + 0.0025 * r * r)
+    let rim = gray(63.0 - 0.4 * x - 0.78 * y)
+    let edge = blend(face, rim, r - 43.0)
+    let shell = blend(edge, gray(13.0), r - 48.0)
+    let glow = if held { light } else { gray(20.0) }
+    let body = blend(shell, glow, r - 51.0)
+    // A round-ended index, in the local frame of the pointer.
+    let lateral = x * dy - y * dx
+    let axial = std.f32.max(0.0, std.f32.abs(x * dx + y * dy - 34.0) - 7.0)
+    let distance = std.f32.sqrt(lateral * lateral + axial * axial)
+    let pointer = blend(body, Ink { r: 255.0, g: 246.0, b: 234.0 }, 3.2 - distance)
+    rgba(pointer, 54.0 - r)
+}
+
+// Radius and angle are independent of the host values. Compute them once
+// when mounting the editor. All 35 dials share the read-only table.
+@export("dial_geometry")
+pub fn geometry(mut polar: [f32]) -> bool {
+    if polar.len() != 2 * SIDE * SIDE { return false }
+    for row in 0u64..SIDE {
+        let y = row.to_f32() - 71.5
+        for col in 0u64..SIDE {
+            let x = col.to_f32() - 71.5
+            let i = row * SIDE + col
+            let r = std.f32.sqrt(x*x + y*y)
+            polar[2*i] = r
+            polar[2*i+1] = if r > 56.0 && r < 71.0 { std.f32.atan2(x, -y) / SWEEP + 0.5 } else { 0.0 }
+        }
+    }
+    true
+}
+
+// A single scratch tile serves every control. No retained pointers or host imports.
+@export("dial_paint")
+pub fn paint(id: i32, value: f32, held: bool, polar: [f32], mut pixels: [u32]) -> bool {
+    if !valid(id, value) || pixels.len() != SIDE * SIDE || polar.len() != 2 * SIDE * SIDE { return false }
+    let origin: f32 = if id == TUNE || id == COLOR { 0.5 } else { 0.0 }
+    let angle = SWEEP * (value - 0.5)
+    let dx = std.f32.sin(angle)
+    let dy = -std.f32.cos(angle)
+    let light = Ink { r: 255.0, g: if held { 165.0 } else { 132.0 }, b: if held { 87.0 } else { 75.0 } }
+    for row in 0u64..SIDE {
+        let y = row.to_f32() - 71.5
+        for col in 0u64..SIDE {
+            let x = col.to_f32() - 71.5
+            let i = row * SIDE + col
+            let r = polar[2*i]
+            pixels[i] = if r < 54.0 {
+                cap(x, y, r, dx, dy, held, light)
+            } else if r > 56.0 && r < 71.0 {
+                scale(polar[2*i+1], r, origin, value, light)
+            } else { 0 }
+        }
+    }
+    true
+}
+
+test "normal and fine turns, pitch detents, loop switch, and limits" {
+    assert turn(0, 0.0, 155.0, false) == 1.0
+    assert turn(0, 0.5, -999.0, false) == 0.0
+    assert turn(TUNE, 0.5, 3.0, false) == 25.0 / 48.0
+    assert turn(TUNE, 0.5, 3.0, true) == 0.503
+    assert turn(LOOP, 1.0, 0.0, false) == 0.0
+    assert turn(LOOP, 0.0, 0.0, false) == 1.0
+    assert turn(7, 0.5, 0.0, false) < 0.0
+    assert turn(36, 0.5, 0.0, false) < 0.0
+}
+
+pub fn main() -> u8 { 0 }

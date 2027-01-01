@@ -234,7 +234,7 @@ import {plot} from '../src/plot.mjs'
       this.catalog = []
       this.values = defaults.slice()
       this.held = new Map()
-      this.drags = new Set()
+      this.drags = new Map()
       this.tabs = this.all('[data-page]')
       this.tabs.forEach((tab, i) => {
         tab.onclick = () => this.page(i)
@@ -309,23 +309,27 @@ import {plot} from '../src/plot.mjs'
           input.focus({preventScroll: true})
           input.setPointerCapture(e.pointerId)
           drag = {x: e.clientX, y: e.clientY, start: this.values[id], id: e.pointerId}
-          this.drags.add(finish)
+          this.drags.set(id, finish)
           this.parameter(id, this.values[id], 0)
-          if (id === loop) this.set(id,1-this.values[id])
+          if (id === loop) this.set(id, this.dials?.turn(id, drag.start, 0, false) ?? 1-drag.start)
+          else this.dials?.draw(input, id, drag.start, true)
         }
         input.onpointermove = e => {
           if (drag?.id !== e.pointerId || id === loop) return
-          const delta = (drag.y - e.clientY + e.clientX - drag.x) / (e.shiftKey ? 1000 : 155)
-          let value = clamp(drag.start + delta, 0, 1)
+          const delta = drag.y - e.clientY + e.clientX - drag.x
+          if (this.dials) return this.set(id, this.dials.turn(id, drag.start, delta, e.shiftKey))
+          let value = clamp(drag.start + delta / (e.shiftKey ? 1000 : 155), 0, 1)
           if (id === 1 && !e.shiftKey) value = Math.round(48 * value) / 48
           this.set(id, value)
         }
         const finish = e => {
           if (!drag || (e && drag.id !== e.pointerId)) return
-          this.drags.delete(finish)
-          if (input.hasPointerCapture(drag.id)) input.releasePointerCapture(drag.id)
+          this.drags.delete(id)
+          const pointer = drag.id
           drag = null
+          if (input.hasPointerCapture(pointer)) input.releasePointerCapture(pointer)
           this.parameter(id, this.values[id], 2)
+          this.dials?.draw(input, id, this.values[id], false)
         }
         input.onlostpointercapture = input.onpointercancel = input.onpointerup = finish
         input.oninput = () => this.set(id, Number(input.value))
@@ -369,7 +373,7 @@ import {plot} from '../src/plot.mjs'
       this.send(id < 8 ? id : id + 8, value, phase)
     }
     finishDrags() {
-      for (const finish of this.drags) finish()
+      for (const finish of this.drags.values()) finish()
     }
     page(index) {
       this.finishDrags()
@@ -378,6 +382,7 @@ import {plot} from '../src/plot.mjs'
         tab.setAttribute('aria-selected', String(index === i))
         this.get('#rack-' + i).hidden = index !== i
       })
+      if (this.dials) this.paint()
     }
     set(id, value) {
       this.values[id] = value
@@ -438,7 +443,10 @@ import {plot} from '../src/plot.mjs'
       this.duration = duration
       this.factory = factory
       this.bank.value = String(factory)
-      this.values = defaults.map((v,i) => values[i] ?? v)
+      // A host recall ends the old gesture. Ordinary automation can move
+      // every dial except the one being dragged until the host refreshes it.
+      if (this.dials && envelope) this.finishDrags()
+      this.values = defaults.map((v,i) => this.dials && this.drags.has(i) ? this.values[i] : values[i] ?? v)
       if (envelope) this.envelope = envelope
       this.paint()
     }
@@ -453,8 +461,13 @@ import {plot} from '../src/plot.mjs'
         if (i === 31) input.disabled = this.values[7] === 1
         input.value = String(v)
         input.setAttribute('aria-valuetext', unit)
-        dial.style.setProperty('--degrees', v * 270 - 135 + 'deg')
-        dial.querySelector('.arc').setAttribute('stroke-dasharray', v * 100 + ' 100')
+        if (this.dials) {
+          if (input.disabled) this.drags.get(i)?.()
+          this.dials.draw(input, i, v, this.drags.has(i))
+        } else {
+          dial.style.setProperty('--degrees', v * 270 - 135 + 'deg')
+          dial.querySelector('.arc').setAttribute('stroke-dasharray', v * 100 + ' 100')
+        }
         dial.nextElementSibling.textContent = unit
       })
       this.all('[data-mode]').forEach(b => {
