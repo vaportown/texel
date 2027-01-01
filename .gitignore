@@ -1,6 +1,7 @@
 /build/
 /dist/
 /node_modules/
+/.vlint/
 *.vstpreset
 *.wav
 *.f32

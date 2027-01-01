@@ -9,11 +9,12 @@ import {
 test('the component state and VST3 container round-trip every field at Float32 precision', () => {
   for (const p of [...presets, {...presets[0], name: 'A'.repeat(31), level: .9832, seed: 0xffffffff}]) {
     const state = encodePatch(p), preset = Buffer.from(vstPreset(p))
-    assert.equal(state.length, 12480)
+    if (p.version === 1) assert.equal(state.length, 12480)
+    else assert.ok(state.length > 12480)
     assert.equal(preset.toString('ascii', 0, 4), 'VST3')
     assert.equal(preset.toString('ascii', 8, 40), classId)
-    assert.equal(preset.readBigUInt64LE(40), 12528n)
-    assert.deepEqual(preset.subarray(48,12528), Buffer.from(state))
+    assert.equal(preset.readBigUInt64LE(40), BigInt(48+state.length))
+    assert.deepEqual(preset.subarray(48,48+state.length), Buffer.from(state))
     assert.deepEqual(decodePatch(state), validatePatch(p))
     assert.deepEqual(readPreset(preset), validatePatch(p))
     const padded = Buffer.concat([Buffer.alloc(123), preset])

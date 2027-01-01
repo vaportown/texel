@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {createEngine, presets, render, validatePatch} from '../index.mjs'
+import {createEngine, parameters, presets, render, validatePatch} from '../index.mjs'
 
 const energy = signal => signal.reduce((sum, x) => sum + x * x, 0) / signal.length
 const stereo = n => [new Float32Array(n), new Float32Array(n)]
@@ -28,7 +28,7 @@ test('Note holds the audible body of early, late, or interrupted sounds', () => 
 test('factory voices agree across block sizes, channels and independent instances', () => {
   for (const p of presets) {
     const [a,b] = render(p, {seconds: .5, gate: .25, sampleRate: 44100})
-    assert.ok(energy(a) > .00001 && energy(b) > .00001 && a.some((v,i) => v !== b[i]))
+    assert.ok(energy(a) > .00001 && energy(b) > .00001 && a.some((v,i) => v !== b[i]),p.name)
     const e = createEngine(p, 44100)
     assert.equal(e.active(), false)
     e.on(Math.round(p.root), 1, 0)
@@ -82,6 +82,19 @@ test('overlapping notes release by id, voice stealing and patch changes leave no
   assert.ok(energy(run(e, 991)) > 0)
 })
 
+test('a ninth compact voice takes over smoothly, including after a short host block', () => {
+  function play(extra) {
+    const engine = createEngine(presets[2])
+    for (let j = 0; j < 8; ++j) engine.on(60,.18,j)
+    run(engine,1237)
+    if (extra) engine.on(65,.12,8)
+    return run(engine,128)
+  }
+  const a = play(false), b = play(true)
+  assert.ok(Math.abs(a[0]-b[0]) < 1e-6, 'step '+(a[0]-b[0]))
+  assert.ok(a.some((v,i)=>Math.abs(v-b[i])>.002))
+})
+
 test('parameters change the signal, width folds to mono and mute reaches zero', () => {
   const dry = createEngine(presets[4]), first = runAfterNote(dry)
   function runAfterNote(e) { e.on(60); return run(e, 8192) }
@@ -127,7 +140,7 @@ test('invalid input leaves the active patch usable', () => {
   const [l,r] = stereo(83)
   for (const invalid of [
     () => createEngine(p, NaN), () => createEngine(p, 7999), () => createEngine(p, 384001),
-    () => e.set(1, -1), () => e.set(8, 1), () => e.set(.5, .6), () => e.set(1, NaN),
+    () => e.set(1, -1), () => e.set(parameters.length, 1), () => e.set(.5, .6), () => e.set(1, NaN),
     () => e.process(l, l), () => e.process(l, r.slice(1)), () => e.process([], []),
     () => e.on(44, Infinity), () => e.on(45.7), () => e.off(-2), () => e.on(1, 1, 2**31),
     () => render(p, {seconds: 61}), () => render(p, {seconds: 1, gate: 2}),

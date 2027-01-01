@@ -13,6 +13,7 @@ struct Display {
     float duration;
     int factory;
     int playing;
+    const Detail* detail;
     float values[Parameters];
 };
 
@@ -20,7 +21,7 @@ struct Controls {
     virtual Display display() = 0;
     virtual void adjust(int param, float value, int phase) = 0;
     virtual void select(int index) = 0;
-    virtual void preview(int key, bool down) = 0;
+    virtual void preview(int key, float velocity) = 0;
     virtual void releaseKeys() = 0;
 protected:
     ~Controls() = default;

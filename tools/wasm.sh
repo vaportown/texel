@@ -16,5 +16,6 @@ mkdir -p build
   -Wall -Wextra -Werror -O3 -fno-math-errno -ffp-contract=off core/Bridge.cpp -o build/bridge.o
 "$linker" --no-entry --strip-all --export-memory --export=left --export=right --export=patch \
   --export=load --export=reset --export=param --export=on --export=off --export=active \
+  --export=bend --export=pressure --export=wheel --export=pedal \
   --export=process build/bridge.o -o build/texel.wasm
 if [ "${1:-}" != "--compile-only" ]; then node tools/embed.mjs; fi

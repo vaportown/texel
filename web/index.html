@@ -8,41 +8,103 @@
   *{box-sizing:border-box}
   html{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;background:#181819;color:#f9f8f5}
   body{max-width:884px;margin:auto;padding:clamp(12px,4vw,32px)}
+  [hidden]{display:none!important}
   p{color:#c2c1c4}b{font-weight:550;color:#f9f8f5}
   header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
   header{margin-bottom:16px}footer{font-size:13px}nav{gap:8px}
   texel-editor{display:block;border-radius:13px;overflow:hidden;box-shadow:0 5px 30px #0003}
-  button,select{height:41px;font:inherit;font-weight:540;background:#303134;color:inherit;
+  button,select,input{height:41px;font:inherit;font-weight:540;background:#303134;color:inherit;
     border:1px solid #49494c;padding:0 16px;border-radius:7px;cursor:pointer}
   select{padding:0 4px}button:hover:enabled,select:hover{border-color:#ff864b}
   #play{color:#21150e;background:#ff864b;border-color:transparent;min-width:114px}
   button:disabled{opacity:.6}
   a{color:inherit;text-underline-offset:3px}a:hover{color:#ff864b}
-  #status{min-height:1.5em}#status[data-error]{color:#ffa27a}
-  @media(max-width:580px){nav{flex:1}nav>*{flex:1}header{gap:8px}footer{display:block}}
+  .feedback,.file-info{display:flex;align-items:center;gap:8px}
+  .feedback{min-height:54px}
+  #status{min-height:1.5em;margin:9px 0;flex:1;font-size:14px;overflow-wrap:anywhere}
+  #status[data-error]{color:#ffa27a}
+  #excerpt{color-scheme:dark;border:1px solid #434449;background:#232427;border-radius:12px;padding:14px}
+  .file-info b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .file-info span{font:12px ui-monospace,monospace;white-space:nowrap;color:#bbbcc1}
+  .link{font-size:14px;border:none;height:32px;background:transparent;color:#ff9b68;padding:0 4px;margin-left:auto}
+  .link:hover{text-decoration:underline}
+  label{color:#c2c1c4;font-size:12px}
+  label input,label select{display:block;color:#f9f8f5;font-size:14px;margin-top:4px;width:100%;min-width:0}
+  label input{cursor:text;font-variant-numeric:tabular-nums;padding:0 9px}
+  .options{display:grid;grid-template-columns:1fr 1fr 1.4fr auto;align-items:end;gap:12px}
+  .compare{display:flex;align-items:center;gap:10px;margin-top:15px}
+  .compare button,.options button{font-size:14px}
+  .compare button{min-width:128px}
+  .compare button[aria-pressed=true]{background:#ff864b;color:#22140b;border-color:transparent}
+  #note{color:#bfc0c3;font-size:13px;line-height:1.4}
+  #fit{color:#ff9b68}
+  texel-waveform{display:block;height:83px;margin:9px 0 13px;background:#111214;border-radius:4px;overflow:hidden}
+  .instructions{font-size:14px;line-height:1.6}
+  @media(max-width:720px){
+    .options{grid-template-columns:repeat(6,1fr);gap:8px}
+    .options label{grid-column:span 2;min-width:0}
+    .options button{grid-column:span 6;padding:0 4px}
+    .compare{flex-wrap:wrap;gap:7px;margin-top:10px}
+    .compare button{flex:1;min-width:0;padding:0 4px}
+    #note{flex-basis:100%}
+  }
+  @media(max-width:610px){
+    nav{flex:1 1 100%}nav>*{flex:1;min-width:0}header{gap:8px}footer{display:block}
+    nav button{font-size:14px;padding:0 7px}nav select{flex:2}
+    #play{min-width:94px}
+    #excerpt{padding:10px}
+    .file-info span{font-size:10px}
+    .options label{font-size:11px}
+    .options input,.options select{font-size:13px;padding:0 4px}
+  }
 </style>
 <main>
   <header>
     <nav aria-label="Play and fit">
       <button id="play" type="button" disabled>Play sound</button>
       <button id="open" type="button" disabled>Open file</button>
+      <button id="reset" type="button" disabled>Reset</button>
       <input type="file" id="file" accept=".wav,.json,.vstpreset" hidden>
     </nav>
     <nav aria-label="Save a sound">
       <select id="format" aria-label="File format">
-        <option value="wav">Stereo WAV</option>
+        <option value="wav">WAV · 24-bit</option>
+        <option value="float">WAV · 32-bit float</option>
         <option value="json">Texel patch</option>
+        <option value="design" disabled>Design JSON</option>
         <option value="vstpreset">VST3 preset</option>
       </select>
       <button id="save" type="button" disabled>Save</button>
     </nav>
   </header>
   <texel-editor aria-label="Texel synthesizer" role="region"></texel-editor>
-  <p role="status" id="status">Loading the instrument…</p>
-  <p><b>Hit</b> rings out. <b>Note</b> sustains at the pitch you play. <b>Texture</b> scans the sound at its original pitch.
+  <div class="feedback">
+    <p role="status" id="status">Loading the instrument…</p>
+    <button id="cancel" type="button" hidden>Cancel</button>
+  </div>
+  <section id="excerpt" aria-label="Source recording" hidden>
+    <div class="file-info"><b id="filename"></b><span id="source-info"></span>
+      <button class="link" type="button" id="remove">Remove</button>
+    </div>
+    <texel-waveform aria-hidden="true" title="Drag to select a sound. Double-click to start at the beginning."></texel-waveform>
+    <div class="options">
+      <label>Start (s)<input id="start" type="number" min="0" step="0.001" value="0"></label>
+      <label>Length (s)<input id="length" type="number" min="0.04" max="30" step="0.001" value="1"></label>
+      <label>Quality<select id="quality">
+        <option value="detailed">Detailed</option><option value="compact">Compact</option>
+      </select></label>
+      <button type="button" id="fit">Fit selection</button>
+    </div>
+    <div class="compare" role="group" aria-label="Compare with the fit">
+      <button type="button" id="original" aria-pressed="false">Play original</button>
+      <button type="button" id="fitted" aria-pressed="false" disabled>Play fit</button>
+      <span id="note"></span>
+    </div>
+  </section>
+  <p class="instructions"><b>Hit</b> rings out. <b>Note</b> sustains at the pitch you play. <b>Texture</b> scans the sound at its original pitch.
     Play the keys with A to K. Drag dials up and down or double-click to reset. Press Escape to stop.</p>
   <footer>
-    <p>Open a WAV, a Texel patch, or a VST3 preset. Audio stays on this device.</p>
+    <p>Open a WAV, Texel patch, design JSON, or VST3 preset. Audio stays on this device.</p>
     <a href="https://github.com/vaportown/texel">Source and VST3</a>
   </footer>
 </main>
