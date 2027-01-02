@@ -29,3 +29,12 @@ export function tap(material = 'cup', rate = 48000) {
   }
   return stereo
 }
+
+// One short pitched contact. The held center favors Note in the classifier,
+// while its quick attack and decaying tail also support a one-shot edit.
+export function pitchedTap() {
+  return Float32Array.from({length:4800},(_,i)=>{
+    const t = i/16000
+    return .12*Math.min(1,t/.002,(.3-t)/.2)*(Math.sin(2*Math.PI*842*t)+.3*Math.sin(2*Math.PI*2191*t))
+  })
+}

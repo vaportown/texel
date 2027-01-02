@@ -43,13 +43,14 @@ export function audition(patch,channels,sampleRate) {
 export function strikePreview(preview,input) {
   const {patch,sampleRate} = preview, editedPatch = validatePatch(input)
   const n = preview.original?.[0]?.length
-  if (!canEditStrike(patch) || editedPatch.mode !== 'hit' || !editedPatch.detail ||
+  const hit = {...patch,mode:'hit'}
+  if (!canEditStrike(hit) || editedPatch.mode !== 'hit' || !editedPatch.detail ||
       patch.seed !== editedPatch.seed || patch.duration !== editedPatch.duration ||
       !Number.isFinite(sampleRate) || !n || Math.abs(patch.duration*sampleRate-n) > 1 ||
       ![preview.original,preview.fitted].every(channels => Array.isArray(channels) && channels.length === 2 &&
         channels.every(x=>x instanceof Float32Array && x.length === n)))
     throw new TypeError('Use the preview from the same detailed Hit.')
-  const sound = render({...patch,root:60,detail:editedPatch.detail},{sampleRate,seconds:n/sampleRate})
+  const sound = render({...hit,root:60,detail:editedPatch.detail},{sampleRate,seconds:n/sampleRate})
   const [original,fitted,edited] = matchLevels(preview.original,preview.fitted,sound)
   return {patch,sampleRate,original,fitted,edited}
 }

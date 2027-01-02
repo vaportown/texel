@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {readFileSync, realpathSync} from 'node:fs'
 import {chromium, webkit} from 'playwright-core'
-import {tap} from './tap.mjs'
+import {pitchedTap,tap} from './tap.mjs'
 import {catalog, editStrike, encodeWav, presets, readPreset, readWav} from '../index.mjs'
 import {checkDials} from './dials.mjs'
 
@@ -325,6 +325,23 @@ for (const type of [chromium, webkit]) {
     await page.click('#reset')
     await strike.click()
     assert.equal(await panel.locator('#hardness').inputValue(),'50')
+
+    const mono = pitchedTap()
+    const pitched = encodeWav([mono,mono],16000,{format:'float32'})
+    await page.locator('#file').setInputFiles({...file,name:'pitched.wav',buffer:Buffer.from(pitched)})
+    await page.waitForFunction(()=>/Fitted.*note/.test(document.querySelector('#status').textContent))
+    assert.ok(await strike.isHidden())
+    await panel.locator('[data-mode="0"]').click()
+    await strike.click()
+    await panel.getByRole('button',{name:'Hard stick'}).click()
+    assert.ok(await page.locator('#edited').isVisible())
+    await page.evaluate(()=>window.begin.length=0)
+    await page.click('#edited')
+    await page.waitForFunction(()=>window.begin.length === 3)
+    assert.deepEqual(await page.evaluate(()=>window.begin.map(x=>x[1])),[4800,4800,4800])
+    await panel.locator('[data-mode="0.5"]').click()
+    assert.ok(await page.locator('#edited').isHidden())
+    assert.equal(await page.getAttribute('#edited','aria-pressed'),'false')
     assert.deepEqual(errors, [])
     console.log('Offline fit, matched comparison, trim, playback, edit, export, and recovery passed.')
   } finally {

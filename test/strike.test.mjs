@@ -5,7 +5,7 @@ import {canEditStrike,compactPatch,decodePatch,editStrike,encodePatch,fit,readPr
   strikePreview,validatePatch,vstPreset} from '../index.mjs'
 import {audition} from '../src/audition.mjs'
 import {packDetail,unpackDetail} from '../src/detail.mjs'
-import {tap} from './tap.mjs'
+import {pitchedTap,tap} from './tap.mjs'
 
 const metrics = (signal,reference,rate,from,to) => {
   let energy = 0, error = 0, slope = 0
@@ -97,4 +97,20 @@ test('only one short, ringing impact qualifies',() => {
   }
   for (const options of [null,[],{velocity:.2},{hardness:NaN},{hardness:-.01},{damping:1.01},{damping:'0'}])
     assert.throws(()=>editStrike(valid,options))
+})
+
+test('a Note switched to Hit compares one pass of its strike with the original fit',() => {
+  const input = [pitchedTap()]
+  const note = fit(input,16000,{quality:'detailed'})
+  assert.equal(note.mode,'note')
+  assert.equal(canEditStrike(note),false)
+  const hit = {...note,mode:'hit'}
+  assert.equal(canEditStrike(hit),true)
+  const edited = editStrike(hit,{hardness:0})
+  assert.notEqual(edited.detail,hit.detail)
+  const preview = audition(note,input,16000)
+  const result = strikePreview(preview,edited)
+  assert.equal(result.patch.mode,'note')
+  assert.deepEqual(result.edited,strikePreview(audition(hit,input,16000),edited).edited)
+  assert.throws(()=>strikePreview(preview,{...edited,mode:'note'}))
 })

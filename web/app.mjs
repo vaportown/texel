@@ -61,7 +61,8 @@ function pair(preview) {
   source.preview = preview
   fitted.disabled = !preview
   edited.hidden = true
-  source.strike = Boolean(preview && canEditStrike(preview.patch))
+  // The user can choose Hit after a fit initially classified as Note.
+  source.strike = Boolean(preview && canEditStrike({...preview.patch,mode:'hit'}))
   get('note').textContent = preview ?
     'Switch during playback to hear the unedited fit at a matched level, without looping.' :
     'Fit the selection to compare both sounds at a matched level.'
@@ -82,9 +83,12 @@ function resetState(patch) {
   }
   edited.hidden = !source?.strike || patch.mode !== 'hit' ||
     source.preview.patch.detail !== initial.detail || initial.detail === patch.detail
-  if (source?.strike) get('note').textContent = edited.hidden ?
-    'Open Strike to change the contact or shorten the ring.' :
-    'Switch between the original, fit, and strike edit at matched levels.'
+  if (source?.strike) {
+    get('note').textContent = patch.mode !== 'hit' ?
+      'Choose Hit to edit the strike of this sound.' : edited.hidden ?
+      'Open Strike to change the contact or shorten the ring.' :
+      'Switch between the original, fit, and strike edit at matched levels.'
+  }
   format.querySelector('option[value=design]').disabled = !patch.detail
   if (!patch.detail && format.value === 'design') format.value = 'json'
 }
