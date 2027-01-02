@@ -2,7 +2,7 @@
 import './editor.js'
 import './wave.js'
 import {comparison} from './preview.mjs'
-import {connectEditor, connectMaker, design, exportWav, fitWithPreview, parameters, presets, readDesign, readPreset,
+import {connectEditor, connectMaker, design, exportWav, fitWithPreview, isPerformancePreset, parameters, presets, readDesign, readPreset,
   readWav, validatePatch, vstPreset, canEditStrike, strikePreview} from '../index.mjs'
 import {selectionLimit} from '../src/patch.mjs'
 import {wavSource} from '../src/wav.mjs'
@@ -252,9 +252,9 @@ file.onchange = async () => {
     }
     let patch
     if (/\.vstpreset$/i.test(input.name)) {
-      if(data.length>52 && new TextDecoder().decode(data.subarray(48,52))==='TXP1'){
-        await maker.open({patch:editor.patch,program:data})
-        message('Opened the editable instrument. Host automation stays in your session.')
+      if (isPerformancePreset(data)) {
+        const opened = await maker.open({patch:editor.patch,program:data})
+        if (!signal.aborted) message(opened ? 'Opened the editable instrument. Host automation stays in your session.' : 'Instrument not opened.')
         return
       }
       patch = readPreset(data)
@@ -264,8 +264,8 @@ file.onchange = async () => {
       try { parsed = JSON.parse(new TextDecoder().decode(data)) }
       catch { throw Error('Choose a Texel patch, design JSON, VST3 preset, or WAV.') }
       if (parsed?.format==='TXI1'||parsed?.format==='TXM1'){
-        await maker.open({patch:editor.patch,program:data})
-        message('Use Build instrument to return to your instrument.')
+        const opened = await maker.open({patch:editor.patch,program:data})
+        if (!signal.aborted) message(opened ? 'Use Build instrument to return to your instrument.' : 'Instrument not opened.')
         return
       }
       patch = parsed?.version === undefined ? design(parsed) : validatePatch(parsed)

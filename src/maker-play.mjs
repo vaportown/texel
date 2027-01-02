@@ -6,6 +6,8 @@ const note = (k) =>
   ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][k % 12] + (Math.floor(k / 12) - 1)
 const unit = (v) => Math.min(1, Math.max(0, v))
 export function keyboard($, options, notify, change) {
+  const contacts = new Map()
+  let nextTouch = 2000
   let context = options.context,
     player,
     pending,
@@ -41,6 +43,7 @@ export function keyboard($, options, notify, change) {
       buffer = undefined
     }
     held.clear()
+    contacts.clear()
     player?.stop()
     playing = undefined
     mark()
@@ -127,29 +130,34 @@ export function keyboard($, options, notify, change) {
       if (plan?.kind === 'kit') b.className = 'pad'
       else if ([1, 3, 6, 8, 10].includes(k % 12)) b.className = 'accidental'
       b.onpointerdown = (e) => {
-        if (e.button !== 0 || !plan) return
+        if (e.button !== 0 || !plan || contacts.has(e.pointerId)) return
         e.preventDefault()
         b.setPointerCapture(e.pointerId)
-        const startX = e.clientX,
-          startY = e.clientY,
-          id = 2000 + (e.pointerId % 1000000)
+        if (nextTouch >= 2999999) nextTouch = 2000
+        const id = ++nextTouch
         down(k, id)
-        b.onpointermove = (event) => {
-          if (event.pointerId !== e.pointerId || !held.has(id)) return
-          const bend = Math.min(2, Math.max(-2, (event.clientX - startX) / 36))
-          const touch = unit((startY - event.clientY) / 72)
-          send((p) => {
-            p.bend(bend, id)
-            p.pressure(touch, id)
-          })
-        }
-        b.onpointerup =
-          b.onpointercancel =
-          b.onlostpointercapture =
-            (evt) => {
-              if (evt.pointerId === e.pointerId) up(id)
-            }
+        contacts.set(e.pointerId, { id, startX: e.clientX, startY: e.clientY })
       }
+      b.onpointermove = (event) => {
+        const finger = contacts.get(event.pointerId)
+        if (!finger || !held.has(finger.id)) return
+        const { id, startX, startY } = finger
+        const bend = Math.min(2, Math.max(-2, (event.clientX - startX) / 36))
+        const touch = unit((startY - event.clientY) / 72)
+        send((p) => {
+          p.bend(bend, id)
+          p.pressure(touch, id)
+        })
+      }
+      b.onpointerup =
+        b.onpointercancel =
+        b.onlostpointercapture =
+          (event) => {
+            const finger = contacts.get(event.pointerId)
+            if (!finger) return
+            contacts.delete(event.pointerId)
+            up(finger.id)
+          }
       b.onkeydown = (e) => {
         if (!e.repeat && (e.key === ' ' || e.key === 'Enter')) {
           e.preventDefault()
@@ -240,7 +248,10 @@ export function keyboard($, options, notify, change) {
   $('pitch').onchange = () => {
     try {
       const { key } = select()
-      if (!keys.includes(key) && plan?.kind !== 'kit') showKeys(range(key))
+      if (!keys.includes(key) && plan?.kind !== 'kit') {
+        stop()
+        showKeys(range(key))
+      }
       mark()
       change()
     } catch (e) {
@@ -251,13 +262,13 @@ export function keyboard($, options, notify, change) {
   modal.onkeydown = modal.onkeyup = (e) => {
     e.stopPropagation()
     const index = letters.indexOf(e.key.toLowerCase())
-    if (!plan || index < 0 || index >= keys.length || e.ctrlKey || e.metaKey || e.altKey) return
+    if (!plan || index < 0 || index >= keys.length) return
     const id = 300 + index
     if (e.type === 'keyup') {
       up(id)
       return
     }
-    if (e.target.closest('input,select,textarea,[contenteditable]')) return
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input,select,textarea,[contenteditable]')) return
     e.preventDefault()
     if (!e.repeat) down(keys[index], id)
   }

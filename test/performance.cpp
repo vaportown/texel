@@ -45,6 +45,70 @@ int main() {
                 power += l[i] * l[i];
     }
     std::cout << power / 27000 << "\n";
+    const auto& data = prepared->data;
+    const auto play = [&](int n) {
+        std::vector<float> a(n), b(n);
+        engine.render(a.data(), b.data(), n);
+        return a;
+    };
+    if (data.count) {
+        for (unsigned i : {16u, 20u}) {
+            check->bytes = bytes;
+            auto* b = check->bytes.data();
+            binary::put(b + ProgramData::Header + i, 0xffffffff);
+            binary::put(b + size - 4, binary::checksum(b, size));
+            Patch scratch{};
+            assert(!check->parse(scratch));
+        }
+    }
+    if (data.kind == ProgramData::Phase) {
+        // Texture always excites at the root, even for a different trigger.
+        const auto tail = [&](int key) {
+            engine.setPatch(patch, 48000);
+            engine.set(Mode, 1);
+            engine.set(Neural, 1);
+            engine.on(key, 1, 41);
+            play(19200);
+            engine.off(key, 41);
+            return play(32000);
+        };
+        assert(tail(data.root) == tail(data.root + 3));
+    }
+    if (data.flags & 2) {
+        engine.setPatch(patch, 48000);
+        engine.set(Glide, 1);
+        engine.on(69, 1, 0);
+        const auto held = play(144000);
+        for (unsigned i = 960; i + 1440 <= held.size(); i += 1440) {
+            float energy = 0;
+            for (unsigned j = 0; j < 1440; ++j)
+                energy += held[i + j] * held[i + j];
+            assert(energy > .5f);
+        }
+        engine.off(69, 0);
+        play(24000);
+        engine.on(48, 1, 1);
+        play(5000);
+        engine.off(48, 1);
+        play(89600);
+        assert(!engine.active());
+        engine.on(69, 1, 2);
+        const auto fresh = play(5120);
+        assert(std::equal(fresh.begin(), fresh.end(), held.begin()));
+    }
+    if (data.count == 2) {
+        for (int v : {73, 74, 75, 92, 93}) {
+            engine.setPatch(patch, 48000);
+            engine.on(69, v / 127.f, 1);
+            const auto wave = play(9600);
+            int crossings = 0;
+            for (unsigned i = 1; i < wave.size(); ++i)
+                if (wave[i] > 0 && wave[i - 1] <= 0)
+                    ++crossings;
+            assert(std::abs(crossings - (v <= 74 ? 52 : 156)) <= 1);
+        }
+    }
+    engine.setPatch(patch, 48000);
     for (double rate : {8000., 44100., 48000., 96000., 192000., 384000.}) {
         engine.reset(rate);
         assert(!engine.active());

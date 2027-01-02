@@ -21,4 +21,13 @@ const low = exercise(tone(1500)),
 assert(low > 1e-4 && high / low < 1e-6)
 console.log('Native octave-up alias level', 10 * Math.log10(high / low), 'dB relative to the passband tone.')
 for (const i of [0, 4, 8]) exercise(movementExample(i))
+const recorded = (n, f, velocity = 112) => ({
+  key: 69,
+  velocity,
+  sampleRate: 48000,
+  channels: [Float32Array.from({ length: n }, (_, i) => 0.25 * Math.sin((i * 2 * Math.PI * f) / 48000))],
+})
+for (const n of [1920, 12000, 28800, 60000])
+  exercise(fitInstrument([recorded(n, 437.25)], { method: 'sample', sustain: true }))
+exercise(fitInstrument([recorded(12000, 260, 36), recorded(12000, 780)], { method: 'sample', blend: false }))
 console.log('Program state, expression, sample rate limits, and voice replacement passed.')

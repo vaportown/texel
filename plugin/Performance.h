@@ -18,7 +18,7 @@ inline const auto kernel = [] {
 struct LayerPlayback {
     const ProgramData::Layer* left;
     const ProgramData::Layer* right;
-    double lo, hi, jump, slide, force, position, phase, lowL, lowR, gain;
+    double lo, hi, slide, force, position, phase, lowL, lowR, gain;
     bool loop;
     double softness, track;
 
@@ -30,7 +30,8 @@ struct LayerPlayback {
                 pitch = z.key;
         }
         left = right = nullptr;
-        const double v = std::max(1., velocity * 127);
+        const double raw = std::max(1., velocity * 127);
+        const double v = std::abs(raw - std::round(raw)) < 1e-5 ? std::round(raw) : raw;
         for (unsigned i = 0; i < data.count; i++) {
             const auto& z = data.layers[i];
             if (z.key != pitch || unsigned(z.variant) != repeat)
@@ -53,8 +54,6 @@ struct LayerPlayback {
             lo = (1 - f) * amp / left->level;
             hi = f * amp / right->level;
         }
-        const double period = 48000 / motion::hz(pitch);
-        jump = std::round(period * std::max(1., std::round(22000 / period)));
         position = phase = lowL = lowR = 0;
         gain = 1;
     }
@@ -94,14 +93,14 @@ struct LayerPlayback {
         const double high = std::max(0., tone - .5) * 1.5;
         const double mix = tone < .5 ? 1. : 0.;
         auto out = at(position, ratio);
-        if (loop && position >= 42000) {
-            const double u = motion::unit((position - 42000) / 10500);
+        if (loop && position >= left->end - left->fade) {
+            const double u = motion::unit((position - (left->end - left->fade)) / left->fade);
             const double t = u * u * (3 - 2 * u);
-            const auto to = at(position - jump, ratio);
+            const auto to = at(position - left->jump, ratio);
             out.l += t * (to.l - out.l);
             out.r += t * (to.r - out.r);
-            if (position >= 52500)
-                position -= jump;
+            if (position >= left->end)
+                position -= left->jump;
         }
         lowL += (out.l - lowL) * low;
         lowR += (out.r - lowR) * low;
@@ -239,7 +238,7 @@ class Performance {
     Voice voices[12]{};
     unsigned counts[128]{}, serial = 0;
     Patch patch{};
-    int count = 0, lastKey = -1;
+    int count = 0;
     float rate = 48000, wheelValue = 0, bendValue = 0, globalPressure = 0;
     bool damper = false;
     dsp::Shaper shaper{};
@@ -254,7 +253,7 @@ class Performance {
         if (!v.latched) {
             v.releasing = true;
             if (v.motion)
-                v.motion->off(data, v.key, rate, patch.params);
+                v.motion->off(data, v.mode == 2 ? int(data.root) : v.key, rate, patch.params);
         }
     }
     void retire(const Voice& v) {
@@ -292,7 +291,6 @@ class Performance {
         rate = sampleRate >= 8000 && sampleRate <= 384000 ? float(sampleRate) : 48000;
         damper = false;
         serial = 0;
-        lastKey = -1;
         wheelValue = bendValue = globalPressure = 0;
         for (auto& v : voices)
             v.alive = false;
@@ -355,6 +353,19 @@ class Performance {
     void on(int key, float velocity, int id, float tuning = 0) {
         if (key < 0 || key > 127 || !(velocity > 0 && velocity <= 1) || !(tuning >= -48 && tuning <= 48))
             return;
+        // Glide only from a note still held by the player. Continue from
+        // its current glide pitch when a third finger arrives mid-slide.
+        float interval = 0;
+        if (patch.params[Glide] && patch.params[Mode] == .5f) {
+            const Voice* latest = nullptr;
+            for (const auto& prior : voices) {
+                if (prior.alive && !prior.releasing && !prior.latched && prior.mode == 1 &&
+                    (!latest || serial - prior.serial < serial - latest->serial))
+                    latest = &prior;
+            }
+            if (latest)
+                interval = latest->key - key + float(latest->gesture.slide) * latest->gesture.interval;
+        }
         int slot = 0;
         for (int i = 0; i < count; i++) {
             const auto& a = voices[i];
@@ -363,7 +374,8 @@ class Performance {
                 slot = i;
                 break;
             }
-            if (a.priority() < b.priority() || (a.priority() == b.priority() && a.serial < b.serial))
+            if (a.priority() < b.priority() ||
+                (a.priority() == b.priority() && serial - a.serial > serial - b.serial))
                 slot = i;
         }
         auto& v = voices[slot];
@@ -380,21 +392,20 @@ class Performance {
         v.mode = int(2 * patch.params[Mode] + .5f);
         v.serial = serial++;
         v.strike(patch, velocity);
-        v.gesture.start(patch.params, (lastKey < 0 || v.mode != 1) ? 0 : float(lastKey - key), rate);
-        lastKey = key;
+        v.gesture.start(patch.params, interval, rate);
         if (v.motion) {
             v.motion->loop = !v.once;
             v.motion->softness = v.softness;
             v.motion->track = v.track;
             const int note = v.mode == 2 ? int(data.root) : key;
-            v.motion->on(data, patch.params, rate, note + bendValue + tuning, note, v.velocity, globalPressure,
-                         wheelValue);
+            v.motion->on(data, patch.params, rate, note + bendValue + tuning + interval, note, v.velocity,
+                         globalPressure, wheelValue);
         } else {
             v.layer.select(data, key, v.velocity, counts[key]++ % data.repeats);
             v.layer.loop = !v.once;
             v.layer.softness = v.softness;
             v.layer.track = v.track;
-            v.layer.slide = bendValue + tuning;
+            v.layer.slide = bendValue + tuning + interval;
             v.layer.force = globalPressure;
         }
     }

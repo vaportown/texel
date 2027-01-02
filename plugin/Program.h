@@ -42,6 +42,7 @@ struct ProgramData {
     };
     struct Layer {
         int key, velocity, variant;
+        unsigned end, jump, fade;
         double level, correlation;
         Pcm pcm;
     };
@@ -95,7 +96,7 @@ struct ProgramData {
             return false;
         constexpr unsigned grainBytes = 4 * 2 * (192000 + 96000 + 48000 + 24000 + 12000);
         // Each term is bounded above before evaluating this sum.
-        if (size != Header + json + 4 + state + points * 24 + count * (16 + Frames * 4) +
+        if (size != Header + json + 4 + state + points * 24 + count * (24 + Frames * 4) +
                         (kind == Grains ? grainBytes : 0))
             return false;
         const auto* model = p + size - 4 - json;
@@ -139,19 +140,27 @@ struct ProgramData {
             z.variant = src[2];
             z.level = real(src + 4);
             z.correlation = real(src + 8);
-            z.pcm = {src + 16, real(src + 12), Frames};
+            z.end = word(src + 16);
+            z.jump = small(src + 20);
+            z.fade = small(src + 22);
+            if (z.end > Frames - 128 || z.jump < 128 || !z.fade || z.fade > z.jump || z.jump + z.fade > z.end)
+                return false;
+            z.pcm = {src + 24, real(src + 12), Frames};
             if (src[3] || z.key > 127 || z.velocity < 1 || z.velocity > 127 || unsigned(z.variant) >= repeats ||
                 !(z.level >= 1e-12 && z.level <= 1) || !(z.correlation >= -.451 && z.correlation <= 1) ||
                 !(z.pcm.scale >= 1e-16 && z.pcm.scale <= 1. / 32000))
                 return false;
             if (j) {
                 const auto& a = layers[j - 1];
+                if (z.key == a.key && z.variant == a.variant &&
+                    (z.end != a.end || z.jump != a.jump || z.fade != a.fade))
+                    return false;
                 if (z.variant < a.variant ||
                     (z.variant == a.variant && (z.key < a.key || (z.key == a.key && z.velocity <= a.velocity))))
                     return false;
             }
             visited[z.variant][z.key] = true;
-            src += 16 + Frames * 4;
+            src += 24 + Frames * 4;
         }
         if (count && !visited[0][root])
             return false;

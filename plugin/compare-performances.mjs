@@ -38,6 +38,16 @@ function* programs() {
   const keys = [pluck(60, 36), pluck(64, 36), pluck(60, 112), pluck(64, 112)]
   yield fitInstrument(keys, { name: 'Layers' })
   yield fitInstrument(keys, { name: 'Stereo', method: 'sample' })
+  for (const n of [1920, 12000, 28800, 60000]) {
+    const channels = [
+      Float32Array.from({ length: n }, (_, i) => 0.25 * Math.sin((i * 2 * Math.PI * 437.25) / 48000)),
+    ]
+    yield fitInstrument([{ channels, key: 69, sampleRate: 48000 }], {
+      name: 'Hold ' + n,
+      method: 'sample',
+      sustain: true,
+    })
+  }
   yield fitInstrument([pluck(60, 84), pluck(60, 84, 1), pluck(64, 112)], {
     name: 'Alternates',
     kind: 'kit',

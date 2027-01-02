@@ -175,12 +175,13 @@ export function connectMaker(options = {}) {
       return result
     }
     try {
-      await action(exec, signal)
+      return await action(exec, signal)
     } catch (e) {
       if (!signal.aborted) {
         if (draft.plan?.points) shape()
         report(e)
       }
+      return false
     } finally {
       if (!signal.aborted) {
         task = undefined
@@ -733,6 +734,7 @@ export function connectMaker(options = {}) {
         data instanceof Uint8Array ? { bytes: data, sampleRate } : { program: data, sampleRate }
       )
       restore(result)
+      return true
     })
   }
   function buttonFile(button, input, action) {

@@ -135,6 +135,7 @@ export function face($, player, replace) {
     player.up(601)
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
     if (!save) {
+      player.send((p) => p.follow())
       paint()
       return
     }

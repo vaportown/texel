@@ -183,3 +183,16 @@ test('summed movements use the same protection as the plug-in', () => {
     assert(Math.abs(full[i] - expected) < 1e-5)
   }
 })
+test('a key on the pedal gives way to the finger holding a movement', () => {
+  const synth = createMovementEngine(plans[1])
+  synth.pedal(true)
+  for (let k = 60; k <= 64; k++) {
+    synth.on(k, 0.8, k)
+    if (k === 61) synth.off(k, k)
+  }
+  synth.pedal(false)
+  for (let k = 62; k <= 64; k++) synth.off(k, k)
+  const a = pair(89600)
+  synth.process(...a)
+  assert(synth.active() && peak(a[0].subarray(-2048)) > 0.001)
+})

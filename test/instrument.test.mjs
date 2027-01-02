@@ -259,3 +259,93 @@ test('a chord shares the native output safety curve and leaves quiet notes alone
     assert(Math.abs(full[i] - expected) < 1e-5)
   }
 })
+function steady(seconds, hz = 440) {
+  const channels = [
+    Float32Array.from({ length: 48000 * seconds }, (_, i) => 0.25 * Math.sin((i * 2 * Math.PI * hz) / 48000)),
+  ]
+  return { key: 69, sampleRate: 48000, channels }
+}
+for (const duration of [0.04, 0.25, 0.6, 1.25])
+  test('hold the audible body of a ' + duration + ' s take without gaps', () => {
+    for (const hz of [440, 437.25]) {
+      const sound = fitInstrument([steady(duration, hz)], { method: 'sample', sustain: true })
+      const player = createInstrumentEngine(prepareInstrument(sound))
+      player.on(69, 1)
+      const l = new Float32Array(144000)
+      player.process(l, l.slice())
+      const early = power(l.subarray(480, 960))
+      assert(early > 1e-4)
+      for (let i = 960; i + 1440 <= l.length; i += 1440) {
+        const ratio = power(l.subarray(i, i + 1440)) / early
+        assert(ratio > 0.7 && ratio < 1.3, 'power ratio ' + ratio + ' at ' + i + ' frames')
+      }
+      assert(l.every((v, i) => !i || Math.abs(v - l[i - 1]) < 0.04))
+      player.off(69)
+      player.process(l, l.slice())
+      assert(!player.active())
+    }
+  })
+test('a lifted key on the pedal is replaced before the oldest held note', () => {
+  const player = createInstrumentEngine(
+    prepareInstrument(fitInstrument([steady(1.25)], { method: 'sample', sustain: true }))
+  )
+  player.pedal(true)
+  for (let k = 60; k <= 72; k++) {
+    player.on(k, 0.5, k)
+    if (k === 61) player.off(k, k)
+  }
+  player.pedal(false)
+  for (let k = 62; k <= 72; k++) player.off(k, k)
+  const a = new Float32Array(89600)
+  player.process(a, a.slice())
+  assert(player.active() && power(a.subarray(-2048)) > 1e-5)
+})
+test('nearest velocity changes at the midpoint of the recorded layers', () => {
+  const plan = prepareInstrument(
+    fitInstrument(
+      [
+        { ...steady(0.25, 260), velocity: 36 },
+        { ...steady(0.25, 780), velocity: 112 },
+      ],
+      { method: 'sample', blend: false }
+    )
+  )
+  assert.deepEqual(
+    plan.zones.map(({ low, high }) => [low, high]),
+    [
+      [1, 74],
+      [75, 127],
+    ]
+  )
+  for (const velocity of [73, 74, 75, 92, 93]) {
+    const engine = createInstrumentEngine(plan)
+    engine.on(69, Math.fround(velocity / 127))
+    const c = new Float32Array(9600)
+    engine.process(c, c.slice())
+    const crossings = c.filter((v, i) => v > 0 && c[i - 1] <= 0).length
+    assert(Math.abs(crossings - (velocity <= 74 ? 52 : 156)) <= 1)
+  }
+})
+test('the sustained part of a decaying note does not re-strike at each seam', () => {
+  const source = steady(0.6, 392)
+  const c = source.channels[0]
+  for (let i = 0; i < c.length; i++) c[i] *= Math.exp(-i / 5800)
+  const file = fitInstrument([source], { method: 'sample', sustain: true })
+  const plan = prepareInstrument(file)
+  const player = createInstrumentEngine(plan)
+  player.on(69, 0.85)
+  const out = new Float32Array(144000)
+  player.process(out, out.slice())
+  const levels = []
+  for (let i = 48000; i < out.length - 1200; i += 600) levels.push(power(out.subarray(i, i + 1200)))
+  const ripple = 10 * Math.log10(Math.max(...levels) / Math.min(...levels))
+  assert(ripple < 1.2, 'sustained range ' + ripple + ' dB')
+  assert(Math.max(...levels) < 0.25 * power(out.subarray(480, 1440)))
+  for (const loop of [
+    { end: 50000, fade: 0, jump: 2000 },
+    { end: 59900, fade: 200, jump: 800 },
+    { end: 1000, fade: 700, jump: 700 },
+  ]) {
+    assert.throws(() => createInstrumentEngine({ ...plan, zones: [{ ...plan.zones[0], loop }] }))
+  }
+})

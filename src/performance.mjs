@@ -35,7 +35,7 @@ export function packPerformance(file, plan) {
   const { points = [], zones = [], controls = [0, 0, 0, 0], audio = [], state = new Uint8Array() } = plan
   const grainBytes = audio.flat().reduce((n, pair) => n + 4 * pair[0].length, 0)
   const n =
-    header + json.length + state.length + 24 * points.length + grainBytes + zones.length * (16 + 4 * frames) + 4
+    header + json.length + state.length + 24 * points.length + grainBytes + zones.length * (24 + 4 * frames) + 4
   check(
     n <= limit &&
       kind >= 1 &&
@@ -87,7 +87,10 @@ export function packPerformance(file, plan) {
     v.setFloat32(at + 4, z.level, true)
     v.setFloat32(at + 8, z.corr, true)
     v.setFloat32(at + 12, scale, true)
-    at = levels(v, at + 16, z.audio, scale)
+    v.setUint32(at + 16, z.loop.end, true)
+    v.setUint16(at + 20, z.loop.jump, true)
+    v.setUint16(at + 22, z.loop.fade, true)
+    at = levels(v, at + 24, z.audio, scale)
   }
   for (const p of points)
     for (const x of p) {
@@ -104,6 +107,14 @@ export function packPerformance(file, plan) {
 }
 export function performancePreset(file, options) {
   return wrapState(performanceState(file, options))
+}
+// A host may prepend metadata. Only the chunk table locates the component.
+export function isPerformancePreset(bytes) {
+  const state = unwrapState(bytes, limit + 1024 * 1024)
+  return (
+    state.length >= 4 &&
+    new DataView(state.buffer, state.byteOffset, state.byteLength).getUint32(0, true) === magic
+  )
 }
 export function readPerformancePreset(bytes) {
   const state = unwrapState(bytes, limit + 1024 * 1024)

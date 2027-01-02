@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 import {closeSync, constants, fstatSync, openSync, readSync, writeFileSync} from 'node:fs'
 import {parseArgs} from 'node:util'
-import {movementCatalog, movementExample, performancePreset, readPerformancePreset, renderInstrument,
+import {isPerformancePreset, movementCatalog, movementExample, performancePreset, readPerformancePreset, renderInstrument,
   renderMovement, validateInstrument, validateMovement} from './index.mjs'
 import {bounce, catalog, compactPatch, design, encodeWav, extractNoise, fit, fitNoiseLayer, fitVocoder, presets, readDesign,
   readPreset, readWav, render, validatePatch, vocode, vstPreset} from './index.mjs'
@@ -67,7 +67,7 @@ function load(path) {
   if(movement>=0)return movementExample(movement)
   const vst=/\.vstpreset$/i.test(path)
   const bytes = input(path, vst?23:2)
-  if (vst) return bytes.toString('ascii',48,52)==='TXP1'?readPerformancePreset(bytes):readPreset(bytes)
+  if (vst) return isPerformancePreset(bytes) ? readPerformancePreset(bytes) : readPreset(bytes)
   try {
     const file=JSON.parse(bytes)
     if(file?.format==='TXI1')return validateInstrument(file)

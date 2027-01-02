@@ -8,6 +8,8 @@ import { createInstrumentEngine, routes } from './instrument-engine.mjs'
 import {
   clamp,
   frames,
+  holdLevel,
+  loopRegion,
   normalize,
   pair,
   peak,
@@ -60,7 +62,7 @@ function compile(sourceKeys, takes, key, bank, variant) {
   const data = new Map(),
     weights = span(sourceKeys, key)
   const velocities = sorted(takes.filter((t) => t.key === weights[0][0]).map((t) => t.velocity))
-  if (velocities.length === 2 && velocities[1] - velocities[0] > 1) {
+  if (bank.blend && velocities.length === 2 && velocities[1] - velocities[0] > 1) {
     velocities.splice(1, 0, Math.round((velocities[0] + velocities[1]) / 2))
   }
   for (const [pitch, amount] of weights) {
@@ -136,7 +138,13 @@ export function prepareInstrument(input, options = {}) {
   for (let variant = 0; variant < repeats; ++variant) {
     for (const key of keys) {
       const row = compile(sourceKeys, takes, key, bank, variant)
+      const loop = loopRegion(row, key)
       for (const item of row) {
+        item.loop = loop
+        if (bank.sustain) {
+          holdLevel(item.audio, loop, key)
+          item.level = rms(item.audio)
+        }
         item.low =
           zones.length && zones.at(-1).key === key && zones.at(-1).variant === variant ? zones.at(-1).high + 1 : 1
         const next = row[row.indexOf(item) + 1]

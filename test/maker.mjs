@@ -41,6 +41,42 @@ export async function checkMaker(page, label, shots) {
   await done()
   for (const width of [320, 390, 820, 1280]) await screen(width, 'motion')
   await listen()
+  // Exercise the same button with two independent contacts. Synthetic
+  // PointerEvents have no OS capture, so stub only that platform call.
+  const contacts = await root.evaluate((host) => {
+    const events = []
+    const send = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function (data, ...args) {
+      if (data?.args) events.push([data.type, data.args.at(-1)])
+      return send.call(this, data, ...args)
+    }
+    const key = host.shadowRoot.querySelector('#keys button')
+    const pad = host.shadowRoot.querySelector('#face')
+    const fire = (el, type, pointerId) =>
+      el.dispatchEvent(new PointerEvent(type, { pointerId, button: 0, clientX: 160, clientY: 220 }))
+    key.setPointerCapture = pad.setPointerCapture = () => {}
+    try {
+      fire(key, 'pointerdown', 1)
+      fire(key, 'pointerdown', 2)
+      fire(key, 'pointercancel', 1)
+      fire(key, 'lostpointercapture', 2)
+      const released = !key.hasAttribute('data-playing')
+      fire(pad, 'pointerdown', 3)
+      fire(pad, 'pointercancel', 3)
+      return { released, events }
+    } finally {
+      delete key.setPointerCapture
+      delete pad.setPointerCapture
+      MessagePort.prototype.postMessage = send
+    }
+  })
+  assert(contacts.released, JSON.stringify(contacts.events))
+  assert.deepEqual(
+    contacts.events.slice(0, 4).map((e) => e[0]),
+    ['on', 'on', 'off', 'off']
+  )
+  assert.equal(contacts.events.at(-1)[0], 'follow')
+  await click('stop')
   const seed = await get('seed').inputValue()
   await get('seed').fill('0')
   await get('seed').blur()

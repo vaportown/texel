@@ -273,7 +273,8 @@ export interface InstrumentPlan {
   sustain: boolean
   keys: number[]
   repeats: number
-  zones: (InstrumentZone & {state: string, variant: number, audio: Stereo, level: number, corr: number})[]
+  zones: (InstrumentZone & {state: string, variant: number, audio: Stereo, level: number, corr: number,
+    loop: {end: number, jump: number, fade: number}})[]
 }
 export interface InstrumentRack {
   name: string
@@ -347,7 +348,7 @@ export interface MakerOptions extends Pick<PlayerOptions,'destination'|'workletU
   onDownload?: (name: string, bytes: Uint8Array) => void | Promise<void>
 }
 export interface MakerConnection {
-  open(options?: {patch?: Patch, program?: PlayableFile | Uint8Array}): void | Promise<void>
+  open(options?: {patch?: Patch, program?: PlayableFile | Uint8Array}): void | Promise<boolean | void>
   close(): void
   dispose(): void
 }
@@ -356,3 +357,5 @@ export interface PerformanceOptions {onProgress?: (key: number, variant: number)
 export function performanceState(input: PlayableFile, options?: PerformanceOptions): Uint8Array
 export function performancePreset(input: PlayableFile, options?: PerformanceOptions): Uint8Array
 export function readPerformancePreset(bytes: Uint8Array): PlayableFile
+/** Checks the component signature. An invalid VST3 container throws. */
+export function isPerformancePreset(bytes: Uint8Array): boolean

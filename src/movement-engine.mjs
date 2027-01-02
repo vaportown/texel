@@ -241,9 +241,12 @@ export function createMovementEngine(plan, sampleRate = plan.sampleRate, { color
     validNote(key, id)
     check(unit(velocity))
     if (!velocity) return off(key, id)
+    const priority = (v) => (!v.held ? 0 : v.latched ? 1 : 2)
     const voice =
       voices.find((v) => !v.alive) ??
-      voices.reduce((a, b) => (a.held !== b.held ? (a.held ? b : a) : a.order < b.order ? a : b))
+      voices.reduce((a, b) =>
+        priority(a) === priority(b) ? (a.order < b.order ? a : b) : priority(a) < priority(b) ? a : b
+      )
     if (voice.alive) {
       for (let i = 0; i < n; i++) {
         const gain = (1 - i / n) ** 2

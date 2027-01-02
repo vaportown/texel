@@ -13,6 +13,8 @@ export function routes(plan) {
     row.push(z)
   }
   return (key, velocity, repeat) => {
+    // Recover exact MIDI velocities carried through a float host API.
+    if (Math.abs(velocity - Math.round(velocity)) < 1e-5) velocity = Math.round(velocity)
     const pitch = plan.keys.reduce((a, b) => (Math.abs(b - key) < Math.abs(a - key) ? b : a))
     const row = rows.get(pitch + 128 * (repeat % plan.repeats))
     let left = row[0],
@@ -72,6 +74,14 @@ function checkPlan(plan) {
         Number.isFinite(z.level) &&
         z.level > 0 &&
         z.level <= 1 &&
+        Number.isInteger(z.loop?.end) &&
+        z.loop.end <= frames - 128 &&
+        Number.isInteger(z.loop.jump) &&
+        z.loop.jump >= 128 &&
+        Number.isInteger(z.loop.fade) &&
+        z.loop.fade >= 1 &&
+        z.loop.fade <= z.loop.jump &&
+        z.loop.jump + z.loop.fade <= z.loop.end &&
         Array.isArray(z.audio) &&
         z.audio.length === 2 &&
         z.audio.every((c) => c instanceof Float32Array && c.length === frames)
@@ -146,8 +156,10 @@ export function createInstrumentEngine(plan, sampleRate = 48000, controls = {}) 
   }
   reset()
   function release(v) {
-    v.up = true
-    if (!pedal && plan.kind !== 'kit') v.releasing = true
+    if (plan.kind !== 'kit') {
+      v.up = true
+      if (!pedal) v.releasing = true
+    }
   }
   function off(key, id = -1) {
     validKey(key, id)
@@ -161,9 +173,12 @@ export function createInstrumentEngine(plan, sampleRate = 48000, controls = {}) 
     if (repeat !== undefined && (!Number.isSafeInteger(repeat) || repeat < 0))
       throw new RangeError('Choose a repeat.')
     const route = select(key, Math.max(1, velocity * 127), repeat ?? count[key]++)
+    const priority = (v) => (v.releasing ? 0 : v.up ? 1 : 2)
     const slot =
       pool.find((x) => !x.alive) ??
-      pool.reduce((a, b) => (a.releasing !== b.releasing ? (a.releasing ? a : b) : a.order < b.order ? a : b))
+      pool.reduce((a, b) =>
+        priority(a) === priority(b) ? (a.order < b.order ? a : b) : priority(a) < priority(b) ? a : b
+      )
     if (slot.alive) {
       for (let i = 0; i < tail[0].length; i++) {
         const k = (head + i) % tail[0].length,
@@ -173,32 +188,25 @@ export function createInstrumentEngine(plan, sampleRate = 48000, controls = {}) 
       }
       leftOver = tail[0].length
     }
-    const period = rate / (440 * 2 ** ((route.pitch - 69) / 12))
-    const jump = Math.round(period * Math.max(1, Math.round(22000 / period)))
-    Object.assign(
-      slot,
-      route,
-      { jump },
-      {
-        alive: true,
-        releasing: false,
-        up: false,
-        key,
-        id,
-        order: order++,
-        phase: 0,
-        position: 0,
-        gain: 1,
-        bend: 0,
-        slide: globalBend,
-        touch: 0,
-        force: pressure,
-        l: 0,
-        r: 0,
-        lowL: 0,
-        lowR: 0,
-      }
-    )
+    Object.assign(slot, route, route.left.loop, {
+      alive: true,
+      releasing: false,
+      up: false,
+      key,
+      id,
+      order: order++,
+      phase: 0,
+      position: 0,
+      gain: 1,
+      bend: 0,
+      slide: globalBend,
+      touch: 0,
+      force: pressure,
+      l: 0,
+      r: 0,
+      lowL: 0,
+      lowR: 0,
+    })
   }
   function tick(v) {
     const f = v.position,
@@ -221,13 +229,13 @@ export function createInstrumentEngine(plan, sampleRate = 48000, controls = {}) 
     readPair(v, f, ratio)
     let a = v.a,
       b = v.b
-    if (plan.sustain && f >= 42000) {
-      const u = clamp((f - 42000) / 10500)
+    if (plan.sustain && f >= v.end - v.fade) {
+      const u = clamp((f - (v.end - v.fade)) / v.fade)
       const t = u * u * (3 - 2 * u)
       readPair(v, f - v.jump, ratio)
       a += t * (v.a - a)
       b += t * (v.b - b)
-      if (f >= 52500) v.position -= v.jump
+      if (f >= v.end) v.position -= v.jump
     }
     v.lowL += (a - v.lowL) * low
     v.lowR += (b - v.lowR) * low

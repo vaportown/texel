@@ -220,3 +220,101 @@ export function spectralBlend(clips, weights) {
   }
   return out
 }
+// One loop per key and repeat. Velocity layers share the same clock. Find
+// the body they have in common, then match both stereo channels at the seam.
+// Preparation runs outside the worklet. A gate never scans for a loop.
+export function loopRegion(row, key) {
+  const hop = 240
+  const profile = new Float64Array(frames / hop).fill(1)
+  for (const { audio } of row) {
+    const level = new Float64Array(profile.length)
+    for (const c of audio) for (let i = 0; i < frames; i++) level[(i / hop) | 0] += c[i] * c[i]
+    const maximum = Math.max(...level)
+    for (let i = 0; i < level.length; i++) profile[i] = Math.min(profile[i], level[i] / maximum)
+  }
+  // Favor sustained runs above -19 dB relative to each note's strongest
+  // five milliseconds. A noisy attack can be much louder than its body.
+  let first = 0,
+    last = 0
+  for (const margin of [0.013, 0.0003, 0.000001]) {
+    let begin = 0
+    for (let i = 0; i < profile.length; i++) {
+      if (profile[i] < margin && (i === 0 || profile[i - 1] < margin)) begin = i + 1
+      if (profile[i] >= margin && i + 1 - begin > last - first) {
+        first = begin
+        last = i + 1
+      }
+    }
+    if (last - first >= 6) break
+  }
+  const span = Math.max(2, last - first) * hop
+  const end = Math.min(frames - 128, first * hop + Math.floor(0.79 * span))
+  const distance = Math.min(18000, Math.max(160, Math.floor(0.28 * span)))
+  const fade = Math.max(64, Math.floor(0.53 * distance))
+  const period = rate / (440 * 2 ** ((key - 69) / 12))
+  const width = Math.min(900, Math.ceil(period * 0.7), Math.floor(distance * 0.25))
+  const target = clamp(
+    Math.round(period * Math.max(1, Math.round(distance / period))),
+    distance - width,
+    distance + width
+  )
+  const begin = end - fade
+  let score = -Infinity,
+    jump = distance
+  const stride = Math.max(1, Math.floor(fade / 384))
+  for (let lag = Math.max(128, distance - width); lag <= Math.min(begin, distance + width); lag++) {
+    let similarity = 0
+    for (const z of row) {
+      let dot = 0,
+        power = 0
+      for (const c of z.audio)
+        for (let i = begin; i < end; i += stride) {
+          const a = c[i],
+            b = c[i - lag]
+          dot += a * b
+          power += a * a + b * b
+        }
+      similarity += (2 * dot) / Math.max(1e-16, power)
+    }
+    const merit = similarity / row.length - (0.003 * Math.abs(lag - target)) / Math.max(width, 1)
+    if (merit > score) {
+      score = merit
+      jump = lag
+    }
+  }
+  return { end, jump, fade }
+}
+
+// A periodic jump up a decaying envelope sounds like a repeated bow stroke.
+// Ease the decay into a steady level before the join, keeping both channels
+// on the same gain curve. Never boost a quiet stretch by more than 6 dB.
+export function holdLevel(audio, { end, jump, fade }, key) {
+  const start = end - jump - fade
+  const radius = Math.min(
+    Math.floor(jump * 0.45),
+    Math.max(720, Math.round((rate / (440 * 2 ** ((key - 69) / 12))) * 2))
+  )
+  const ramp = Math.max(1, Math.min(start, fade * 1.4))
+  const power = new Float64Array(frames + 1)
+  const [l, r] = audio
+  for (let i = 0; i < frames; i++) power[i + 1] = power[i] + l[i] * l[i] + r[i] * r[i]
+  const middle = (start + end) >> 1
+  const target = (power[end] - power[middle]) / (end - middle)
+  const envelope = []
+  const step = Math.max(1, Math.round(radius / 3))
+  for (let i = 0; i <= frames + step; i += step) {
+    const a = Math.max(0, i - radius),
+      b = Math.min(i + radius, frames)
+    envelope.push((power[b] - power[a]) / (b - a))
+  }
+  for (let i = Math.max(0, Math.floor(start - ramp)); i < Math.min(frames, end + ramp); i++) {
+    const f = i / step,
+      j = Math.floor(f)
+    const local = envelope[j] + (envelope[j + 1] - envelope[j]) * (f - j)
+    const correction = clamp(Math.sqrt(target / Math.max(1e-16, local)), 0.33, 2)
+    const mix = clamp(1 - Math.max(start - i, i - end, 0) / ramp)
+    const gain = 1 + (correction - 1) * mix * mix * (3 - 2 * mix)
+    l[i] *= gain
+    r[i] *= gain
+  }
+}
