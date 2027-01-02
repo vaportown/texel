@@ -18,7 +18,7 @@ Start from any of the 60 sounds in the [bank](src/bank). Sustain **Vowel tide** 
 
 ## Build a playable instrument
 
-In the Texel 0.4.0 browser editor, choose **Build instrument**. In **Movement**, pick **Bow scrape** under **Starting sound**. Hold a key. Drag across the pad, pause, and reverse direction. Play the key again. The resonator responds to how fast you moved, and each new note follows your path.
+In the Texel 0.4.1 browser editor, choose **Build instrument**. In **Movement**, pick **Bow scrape** under **Starting sound**. Hold a key. Drag across the pad, pause, and reverse direction. Play the key again. The resonator responds to how fast you moved, and each new note follows your path.
 
 | Try | What to listen for |
 | --- | --- |
@@ -39,9 +39,9 @@ In the Texel 0.4.0 browser editor, choose **Build instrument**. In **Movement**,
 
 ### Save the result
 
-**Playable instrument** saves editable JSON for a keyboard or kit (TXI1) or movement (TXM1). **Full instrument** saves a VST3 preset (TXP1) for Texel 0.4.0 or later. It includes the builder data and prepared layers or synthesis sources. A host saves its parameter changes with the session. Reopening the preset in the builder restores the instrument before host automation. For older hosts running Texel 0.3.0, use **One layer** on a fitted instrument or **Freeze gesture** on a movement. Both produce one TXL2 sound.
+**Playable instrument** saves editable JSON for a keyboard or kit (TXI1) or movement (TXM1). **Full instrument** saves a VST3 preset (TXP1) for Texel 0.4.0 or later. It includes the builder data and prepared layers or synthesis sources. Texel 0.4.1 restores the saved Color and Motion values when you reopen a full preset. A host saves automation with its session. For older hosts running Texel 0.3.0, use **One layer** on a fitted instrument or **Freeze gesture** on a movement. Both produce one TXL2 sound.
 
-In JavaScript, pass `{color, motion}` to `performancePreset` to save these two track controls. Read them alongside the editable file with `readPerformanceProgram`. The CLI applies them when rendering a full preset. An instrument JSON file stores the builder settings alone.
+In JavaScript, pass `{color, motion}` to `performancePreset` to save these two track controls. Read them alongside the editable file with `readPerformanceProgram`. Pass them to `createTexel` along with a prepared plan to play the same sound in an AudioWorklet. The CLI applies them when rendering a full preset. An instrument JSON file stores the builder settings alone.
 
 Render a movement from a checkout with Node.js 22 or later.
 
@@ -69,7 +69,7 @@ For mapped notes, use `fitInstrument`, `prepareInstrument`, and `createInstrumen
 
 ## Fit your own sound
 
-These instructions cover the 0.4.0 source build. Run `npm ci --ignore-scripts` and `npm run build:editor` with Node.js 22 or later. For a packaged build, check the version on the [release page](https://github.com/vaportown/texel/releases/latest). Detailed patches need a player that reads TXL2.
+These instructions cover the 0.4.1 source build. Run `npm ci --ignore-scripts` and `npm run build:editor` with Node.js 22 or later. For a packaged build, check the version on the [release page](https://github.com/vaportown/texel/releases/latest). Detailed patches need a player that reads TXL2.
 
 1. Open `dist/Texel.html` offline and choose **Open file** to fit a WAV.
 2. Drag across the waveform or set **Start** and **Length**. Choose **Fit selection**. Detailed accepts 40 ms to 30 seconds. Compact accepts up to eight seconds.
@@ -160,7 +160,7 @@ The [playback filter](core/Spectral.h) caps the high edge at 48.5% of the sample
 Run `npm pack` in the source checkout. Install the resulting tarball in your project, substituting its path below.
 
 ```sh
-npm install ../texel/vaportown-texel-0.4.0.tgz
+npm install ../texel/vaportown-texel-0.4.1.tgz
 ```
 
 Fit a sound in Node or render a factory patch from any ES module. The JavaScript defaults are compact analysis and PCM16 output. Set the quality on both the reader and the fitter for longer sounds.

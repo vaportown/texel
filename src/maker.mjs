@@ -11,6 +11,7 @@ import { unbase64 } from './detail.mjs'
 import { validateInstrument } from './instrument-file.mjs'
 import { validateMovement } from './movement.mjs'
 import { matchLevels } from './audition.mjs'
+import { performanceControls } from './expression.mjs'
 
 const voices = {
   body: {
@@ -95,7 +96,11 @@ export function connectMaker(options = {}) {
     destroyed = false,
     returnTo
   let drafts = new Map(),
-    draft = blank('motion')
+    draft = blank('motion'),
+    trackControls = performanceControls()
+  // A VST3 carries its own starting values. JSON and new sounds inherit
+  // the destination track's controls. Never put these in the editable file.
+  const mixer = () => ({ ...(draft.controls ?? trackControls) })
   const player = keyboard($, options, notify, (start) => {
     if (start) display.play()
     else {
@@ -229,7 +234,7 @@ export function connectMaker(options = {}) {
         ' zones · ' +
         (clips ? bytes(clips) + ' recorded' : 'no recorded audio')
     $('limits').textContent = motion
-      ? 'JSON keeps the path and controls. WAV captures a performance. Freeze gesture fits it as a hit.'
+      ? 'JSON keeps the path and movement knobs. WAV captures a performance. Freeze gesture fits it as a hit.'
       : (clips
           ? 'JSON includes ' + (p.method === 'sample' ? 'the sampled notes.' : 'the chosen attacks.')
           : 'JSON keeps the mapping and fits.') +
@@ -238,6 +243,15 @@ export function connectMaker(options = {}) {
         (options.onRack && p.method === 'fit' ? ' The Live rack uses one take and discrete velocity zones.' : '')
     $('limits').textContent +=
       ' Full VST3 keeps the instrument and includes rendered layers or synthesis sources. It needs Texel 0.4 or later.'
+    const { color, motion: speed } = mixer()
+    $('mixer').hidden = color === 0.5 && speed === 0.5
+    const percent = (value) => Math.round(10000 * value) / 100 + '%'
+    $('mixer').textContent = 'Color ' + percent(color) + ' · Motion ' + percent(speed) +
+      '. Full VST3 keeps these track settings. JSON saves the instrument alone.'
+    if (!$('mixer').hidden && !motion && fitted)
+      $('limits').textContent += options.onRack
+        ? ' One layer and the Live rack use the fits before Color and Motion.'
+        : ' One layer uses the fit before Color and Motion.'
     const formats = [
       ['json', 'Playable instrument · JSON'],
       ['performance', 'Full instrument · VST3'],
@@ -267,7 +281,7 @@ export function connectMaker(options = {}) {
     $('name').value = p.name
     const motion = p.format === 'TXM1'
     const k = restoreKey ?? (motion ? p.root : plan.keys[Math.floor((plan.keys.length - 1) / 2)])
-    player.attach(plan, k)
+    player.attach(plan, k, mixer())
     trials.clear()
     display.attach(plan)
     $('faceTitle').textContent = motion ? 'Draw a path' : 'Play a note'
@@ -432,7 +446,10 @@ export function connectMaker(options = {}) {
       }
       const n = example ?? (fresh ? movementCatalog.findIndex((c) => c.mode === mode) : undefined)
       const result = await exec('movement', { options: opts, example: n, sampleRate: player.audio().sampleRate })
-      if (fresh) display.clear()
+      if (fresh) {
+        draft.controls = undefined
+        display.clear()
+      }
       attach(result)
     })
   }
@@ -636,6 +653,7 @@ export function connectMaker(options = {}) {
   }
   function replaceRows(sources, info, example = false) {
     const reset = draft.loaded || draft.example || example
+    if (reset) draft.controls = undefined
     const before = reset ? [] : draft.rows
     draft.loaded = false
     draft.example = example
@@ -705,6 +723,7 @@ export function connectMaker(options = {}) {
   function restore(result) {
     const p = result.program
     const fresh = blank(p.kind ?? 'motion')
+    fresh.controls = result.controls
     fresh.program = p
     fresh.name = p.name
     if (p.format === 'TXI1') {
@@ -726,12 +745,12 @@ export function connectMaker(options = {}) {
     use(fresh.tab, fresh)
     attach(result)
   }
-  function openProgram(data) {
+  function openProgram(data, controls) {
     return job('Opening instrument…', async (exec) => {
       const sampleRate = player.audio().sampleRate
       const result = await exec(
         data instanceof Uint8Array ? 'open' : 'prepare',
-        data instanceof Uint8Array ? { bytes: data, sampleRate } : { program: data, sampleRate }
+        data instanceof Uint8Array ? { bytes: data, sampleRate } : { program: data, sampleRate, controls }
       )
       restore(result)
       return true
@@ -788,6 +807,7 @@ export function connectMaker(options = {}) {
     draft.rows = []
     draft.loaded = draft.example = false
     draft.program = null
+    draft.controls = undefined
     draft.reference = null
     invalidate('Add up to six WAVs or choose Example.')
     reference()
@@ -852,6 +872,7 @@ export function connectMaker(options = {}) {
       const result = await exec('compare', {
         plan: draft.plan,
         program: named(),
+        controls: mixer(),
         sources: sources(),
         note: note(),
         reference: draft.reference,
@@ -874,7 +895,7 @@ export function connectMaker(options = {}) {
       ext = 'texel.json'
     } else {
       const selected = note()
-      const result = await exec(format, { program, plan: draft.plan, note: selected })
+      const result = await exec(format, { program, plan: draft.plan, note: selected, controls: mixer() })
       data = result
       if (format === 'set') {
         data = new Uint8Array(await options.onSet(program, result, selected))
@@ -900,12 +921,12 @@ export function connectMaker(options = {}) {
     })
   $('apply').onclick = () =>
     attempt(() => {
-      const result = options.onApply(named(), notify)
+      const result = options.onApply(named(), notify, mixer())
       if (result === true) close()
     })
   $('mix').onclick = () =>
     job('Rendering both versions of the track…', async (_, signal) => {
-      const { current, edited, sampleRate } = await options.onMix(named(), signal)
+      const { current, edited, sampleRate } = await options.onMix(named(), signal, mixer())
       signal.throwIfAborted()
       const [a, b] = matchLevels(current, edited)
       trials.show({
@@ -940,8 +961,9 @@ export function connectMaker(options = {}) {
   }
   window.addEventListener('blur', blur)
   window.addEventListener('pagehide', close)
-  function open({ patch, program } = {}) {
+  function open({ patch, program, controls } = {}) {
     if (destroyed) throw new Error('This instrument builder has been closed.')
+    trackControls = performanceControls(controls)
     editorPatch = patch ? validatePatch(patch) : undefined
     if (!dialog.open) {
       returnTo = document.activeElement
@@ -953,7 +975,7 @@ export function connectMaker(options = {}) {
     if (draft.tab !== 'motion') refreshRows()
     if (draft.plan) {
       if (draft.plan.points && draft.plan.sampleRate !== player.audio().sampleRate)
-        return openProgram(draft.program)
+        return openProgram(draft.program, draft.controls)
       attach(draft)
     } else if (!draft.rows.length) return example()
     else invalidate()

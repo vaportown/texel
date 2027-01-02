@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { readWav, readMovement, readInstrument, encodeWav, readPreset, readPerformancePreset } from '../index.mjs'
+import { readWav, readMovement, readInstrument, encodeWav, readPreset, readPerformancePreset,
+  performancePreset, readPerformanceProgram } from '../index.mjs'
 
 export async function checkMaker(page, label, shots) {
   const root = page.locator('texel-maker'),
@@ -122,18 +123,40 @@ export async function checkMaker(page, label, shots) {
   const keys = readInstrument(await save('json'))
   const full = await save('performance')
   assert.deepEqual(readPerformancePreset(full), keys)
+  const controls = { color: Math.fround(0.1217), motion: Math.fround(0.93) }
+  const preset = (file) => ({ name: 'track.vstpreset', mimeType: 'application/octet-stream',
+    buffer: Buffer.from(performancePreset(file, controls)) })
+  const checkControls = async () => {
+    assert(await get('mixer').isVisible())
+    assert.match(await get('mixer').textContent(), /Color 12.17%.*Motion 93%/)
+    assert.deepEqual(readPerformanceProgram(await save('performance')).controls, controls)
+  }
   assert.equal(keys.takes.length, 4)
   assert.deepEqual(keys.clips, [])
   const wav = readWav(await save('wav'))
   assert.equal(wav.duration, 1.25)
   assert(wav.channels[0].some((v) => Math.abs(v) > 0.002))
   await click('close')
-  await page
-    .locator('#file')
-    .setInputFiles({ name: 'keys.vstpreset', mimeType: 'application/octet-stream', buffer: full })
+  await page.locator('#file').setInputFiles(preset(keys))
   await root.locator('dialog').waitFor()
   await done()
   assert.equal(await get('keysTab').getAttribute('aria-pressed'), 'true')
+  await checkControls()
+  await click('build')
+  await done()
+  await checkControls()
+  await get('json').setInputFiles(preset(path))
+  await done()
+  await checkControls()
+  await click('flat')
+  await checkControls()
+  await click('keysTab')
+  await done()
+  await checkControls()
+  await get('against').selectOption('nearest')
+  await click('test')
+  await done()
+  assert.equal(await get('players').locator('button').count(), 2)
   await listen()
   await click('close')
   await page
@@ -142,6 +165,8 @@ export async function checkMaker(page, label, shots) {
   await root.locator('dialog').waitFor()
   await done()
   assert.equal(await get('mode').inputValue(), 'body')
+  assert(await get('mixer').isHidden())
+  assert.deepEqual(readPerformanceProgram(await save('performance')).controls, {color: .5, motion: .5})
   await click('kitTab')
   await done()
   await get('method').selectOption('hybrid')

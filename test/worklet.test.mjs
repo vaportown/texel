@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {createEngine, createTexel, encodePatch, extendPatch, presets} from '../index.mjs'
+import {createEngine, createTexel, encodePatch, extendPatch, presets, createMovementEngine,
+  movementExample, prepareMovement, fitInstrument, prepareInstrument, createInstrumentEngine} from '../index.mjs'
 import {packDetail} from '../src/detail.mjs'
 
 const rate = 48000
@@ -42,6 +43,27 @@ class Node {
 }
 globalThis.AudioWorkletNode = Node
 const context = {audioWorklet:{addModule:async () => {}}}
+
+test('the player starts keyboard and movement voices with the imported track controls', async () => {
+  const tone = Float32Array.from({length:12000},(_,i)=>.2*Math.sin(i*.11))
+  const keys = fitInstrument([{channels:[tone],sampleRate:24000,key:60,velocity:110}],{method:'sample'})
+  const controls = {color:.11,motion:.83}
+  const ctx = {...context,sampleRate:rate}
+  for (const [plan, create] of [[prepareMovement(movementExample(4)),createMovementEngine],
+    [prepareInstrument(keys),createInstrumentEngine]]) {
+    const live = await createTexel(ctx,{plan,controls,note:{key:60}})
+    const reference = create(plan,rate,controls)
+    reference.on(60,1)
+    const expected = [new Float32Array(128),new Float32Array(128)]
+    for (let i=0;i<50;i++) {
+      reference.process(...expected)
+      const actual = live.node.audio()
+      assert(actual.every((c,k)=>c.every((v,n)=>v===expected[k][n])), 'Different output in block '+i)
+    }
+    live.dispose()
+    await assert.rejects(createTexel(ctx,{plan,controls:{color:1.1}}),/control|Color|performance/)
+  }
+})
 
 const detailed = {...extendPatch(presets[2]),mode:'note',root:69,release:0,neural:.21,
   detail:packDetail([[0,.1],[1,.08]],[[[0,440,.5,.5,0,.3],[1,441,.5,.4,0,0]]],[])}

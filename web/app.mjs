@@ -254,7 +254,7 @@ file.onchange = async () => {
     if (/\.vstpreset$/i.test(input.name)) {
       if (isPerformancePreset(data)) {
         const opened = await maker.open({patch:editor.patch,program:data})
-        if (!signal.aborted) message(opened ? 'Opened the editable instrument. Host automation stays in your session.' : 'Instrument not opened.')
+        if (!signal.aborted) message(opened ? 'Opened the instrument with its saved Color and Motion.' : 'Instrument not opened.')
         return
       }
       patch = readPreset(data)
