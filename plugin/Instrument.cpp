@@ -84,6 +84,11 @@ class Instrument final : public SingleComponentEffect, public Controls, public M
     Selection selected{};
     StateBuffer stateBuffer{};
     int bank = 0;
+    // An editor session can reset to the captured curves even across view
+    // detach. Only the resulting TXL2 detail goes into a preset or session.
+    unsigned revision = 0;
+    Detail captured;
+    float hardness = .5f, damping = 0;
     PatchMailbox mailbox;
     std::atomic<Tagged> visible[HostParameters]{};
     std::atomic<Tagged> edits[Parameters]{};
@@ -100,6 +105,10 @@ class Instrument final : public SingleComponentEffect, public Controls, public M
     int lastKey = -1;
 
     void load(const Patch& p, int index) {
+        ++revision;
+        captured.size = 0;
+        hardness = .5f;
+        damping = 0;
         bank = index;
         selected.patch = p;
         if (++selected.generation == 0) ++selected.generation;
@@ -147,12 +156,23 @@ class Instrument final : public SingleComponentEffect, public Controls, public M
 
     void startBlock() {
         if (const auto* incoming = mailbox.take()) {
+            const bool strikeChanged = generation == incoming->generation;
             generation = incoming->generation;
             // The mailbox keeps the reader slot immutable until the next
             // successful take. No allocation or state copy on this thread.
             engine.setPatch(incoming->patch, &incoming->detail);
-            std::copy_n(incoming->patch.params, Parameters, values);
-            for (int i = Parameters; i < HostParameters; ++i) values[i] = initial(i);
+            if (strikeChanged) {
+                // Parameter ramps may have finished after the UI snapshot.
+                // Keep the audio thread's latest controls and MIDI expression.
+                for (int i = 0; i < Parameters; ++i) engine.set(i, values[i]);
+                engine.bend(4*values[PitchBend] - 2);
+                engine.wheel(values[ModWheel]);
+                engine.pedal(values[Damper] >= .5f);
+                engine.pressure(values[Aftertouch]);
+            } else {
+                std::copy_n(incoming->patch.params, Parameters, values);
+                for (int i = Parameters; i < HostParameters; ++i) values[i] = initial(i);
+            }
             for (auto& mask : keys) mask = 0;
             lastKey = -1;
         }
@@ -205,8 +225,8 @@ class Instrument final : public SingleComponentEffect, public Controls, public M
 
     Display display() override {
         const auto& p = selected.patch;
-        Display d{selected.generation, p.name, p.envelope, p.root, p.duration,
-                  bank, playing.load(), &selected.detail, {}};
+        Display d{revision, selected.generation, p.name, p.envelope, p.root, p.duration,
+                  bank, playing.load(), &selected.detail, &captured, hardness, damping, {}};
         for (int i = 0; i < Parameters; ++i) d.values[i] = float(getParamNormalized(i));
         return d;
     }
@@ -226,6 +246,24 @@ class Instrument final : public SingleComponentEffect, public Controls, public M
         if (!loadFactory(index)) return;
         setDirty(true);
         if (auto* handler = getComponentHandler()) handler->restartComponent(kParamValuesChanged);
+    }
+
+    void strike(unsigned source, float contact, float loss,
+                const unsigned char* bytes, unsigned size) override {
+        // A WK message queued before a host recall must not alter the new patch.
+        if (source != selected.generation || getParamNormalized(Mode) != 0 ||
+            selected.patch.duration > 5 || !size || size != selected.detail.size ||
+            !validDetail(bytes, size)) return;
+        if (!captured.size) captured.assign(selected.detail);
+        if (contact == .5f && loss == 0) selected.detail.assign(captured);
+        else std::memcpy(selected.detail.bytes, bytes, size);
+        hardness = contact;
+        damping = loss;
+        for (int i = 0; i < Parameters; ++i) selected.patch.params[i] = float(getParamNormalized(i));
+        ++revision;
+        releaseKeys();
+        mailbox.publish(selected);
+        setDirty(true);
     }
 
     void preview(int key, float velocity) override {

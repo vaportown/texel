@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {setImmediate as flush} from 'node:timers/promises'
-import {connectEditor, presets} from '../index.mjs'
+import {connectEditor, editStrike, presets} from '../index.mjs'
 
 globalThis.window = new EventTarget()
 globalThis.AudioWorkletNode = class {
@@ -28,7 +28,9 @@ function setup({resume, load} = {}) {
   editor.update = state => displays.push(state)
   const instrument = connectEditor(editor,{context,onError:e=>errors.push(e)})
   const send = (code,v,phase=1) => editor.dispatchEvent(new CustomEvent('texel-change',{detail:[code,v,phase]}))
-  return {context,events,nodes,errors,displays,instrument,send}
+  const strike = (hardness,damping,source=displays.at(-1).source) =>
+    editor.dispatchEvent(new CustomEvent('texel-change',{detail:[11,hardness,1,damping,source]}))
+  return {context,events,nodes,errors,displays,instrument,send,strike}
 }
 
 test('a chord and quick releases keep their order across a suspended first key',async () => {
@@ -114,5 +116,37 @@ test('a control edit promotes an original patch only for an extended parameter',
   assert.equal(p.space,.25)
   assert.equal(p.mode,presets[0].mode)
   assert.deepEqual(p.model,presets[0].model)
+  await instrument.dispose()
+})
+
+test('strike edits retain the capture, stop voices and ignore a late message after recall',async () => {
+  const {instrument,displays,send,strike,events} = setup()
+  const drum = presets[36]
+  instrument.load(drum)
+  const source = displays.at(-1).source
+  send(2,.375)
+  const captured = instrument.patch
+  await instrument.play()
+  strike(0,.8)
+  assert.equal(instrument.playing,-1)
+  assert.deepEqual(instrument.patch,editStrike(captured,{hardness:0,damping:.8}))
+  const soft = instrument.patch
+  strike(1,0)
+  assert.deepEqual(instrument.patch,editStrike(captured,{hardness:1}))
+  strike(.5,0)
+  assert.deepEqual(instrument.patch,captured)
+  for (const args of [[1,NaN],[1,2],[-1,0],[.5,0,source-1]]) strike(...args)
+  assert.deepEqual(instrument.patch,captured)
+  send(7,.5)
+  strike(.2,0)
+  assert.equal(instrument.patch.detail,captured.detail)
+  instrument.load(soft)
+  assert.equal(displays.at(-1).hardness,.5)
+  assert.equal(displays.at(-1).damping,0)
+  assert.equal(displays.at(-1).captured,soft.detail)
+  const count = events.length
+  strike(1,0,source)
+  assert.equal(events.length,count)
+  assert.deepEqual(instrument.patch,soft)
   await instrument.dispose()
 })

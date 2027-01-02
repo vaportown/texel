@@ -3,7 +3,7 @@ import './editor.js'
 import './wave.js'
 import {comparison} from './preview.mjs'
 import {connectEditor, design, exportWav, fitWithPreview, parameters, presets, readDesign, readPreset,
-  readWav, validatePatch, vstPreset} from '../index.mjs'
+  readWav, validatePatch, vstPreset, canEditStrike, strikePreview} from '../index.mjs'
 import {selectionLimit} from '../src/patch.mjs'
 import {wavSource} from '../src/wav.mjs'
 
@@ -17,7 +17,8 @@ const scriptURL = text => 'data:text/javascript;charset=utf-8,' + encodeURICompo
 const workletURL = standalone ? scriptURL(__TEXEL_WORKLET__) : undefined
 const workerURL = standalone ? scriptURL(__TEXEL_WORKER__) : undefined
 let job, source
-const fitted = get('fitted')
+const fitted = get('fitted'), edited = get('edited')
+let lastDetail, lastMode
 let selected = 0, initial = presets[0]
 
 function message(text, bad = false) {
@@ -48,6 +49,8 @@ const {stop:stopOriginal,toggle} = comparison({
   onChange(side) {
     original.textContent = side === 0 ? 'Stop original' : 'Play original'
     fitted.textContent = side === 1 ? 'Stop fit' : 'Play fit'
+    edited.textContent = side === 2 ? 'Stop edit' : 'Play edit'
+    edited.setAttribute('aria-pressed',String(side === 2))
     original.setAttribute('aria-pressed',String(side === 0))
     fitted.setAttribute('aria-pressed',String(side === 1))
   },
@@ -57,6 +60,9 @@ const {stop:stopOriginal,toggle} = comparison({
 function pair(preview) {
   source.preview = preview
   fitted.disabled = !preview
+  edited.hidden = true
+  // The user can choose Hit after a fit initially classified as Note.
+  source.strike = Boolean(preview && canEditStrike({...preview.patch,mode:'hit'}))
   get('note').textContent = preview ?
     'Switch during playback to hear the unedited fit at a matched level, without looping.' :
     'Fit the selection to compare both sounds at a matched level.'
@@ -68,7 +74,21 @@ function removeAudio() {
   get('excerpt').hidden = true
 }
 function resetState(patch) {
-  reset.disabled = parameters.every(k => patch[k] === initial[k])
+  reset.disabled = parameters.every(k => patch[k] === initial[k]) &&
+    (initial.detail ?? null) === (patch.detail ?? null)
+  if (patch.detail !== lastDetail || patch.mode !== lastMode) {
+    stopOriginal()
+    lastDetail = patch.detail
+    lastMode = patch.mode
+  }
+  edited.hidden = !source?.strike || patch.mode !== 'hit' ||
+    source.preview.patch.detail !== initial.detail || initial.detail === patch.detail
+  if (source?.strike) {
+    get('note').textContent = patch.mode !== 'hit' ?
+      'Choose Hit to edit the strike of this sound.' : edited.hidden ?
+      'Open Strike to change the contact or shorten the ring.' :
+      'Switch between the original, fit, and strike edit at matched levels.'
+  }
   format.querySelector('option[value=design]').disabled = !patch.detail
   if (!patch.detail && format.value === 'design') format.value = 'json'
 }
@@ -80,6 +100,7 @@ const editor = connectEditor(surface, {
     play.textContent = playing >= 0 ? 'Stop' : 'Play sound'
     if (factory >= 0 && factory !== selected) {
       initial = presets[factory]
+      if (source) pair(null)
       endJob()
       message('Play a key or press Play sound.')
     }
@@ -154,12 +175,13 @@ function selection() {
 }
 
 function selectedClip() {
-  if (source.preview) return source.preview
+  if (source.preview) return edited.hidden ? source.preview : strikePreview(source.preview,editor.patch)
   const {channels,sampleRate} = selection()
   return {original:channels,sampleRate}
 }
 original.onclick = () => { editor.stop(); toggle(0,selectedClip) }
 fitted.onclick = () => { editor.stop(); toggle(1,selectedClip) }
+edited.onclick = () => { editor.stop(); toggle(2,selectedClip) }
 
 function load(patch, fitted) {
   editor.load(patch)

@@ -18,7 +18,7 @@ Start from any of the 60 sounds in the [bank](src/bank). Sustain **Vowel tide** 
 
 ## Fit your own sound
 
-These instructions cover the source build. Run `npm ci --ignore-scripts` and `npm run build:editor` with Node.js 22 or later. For a packaged build, check the version on the [release page](https://github.com/vaportown/texel/releases/latest). Detailed patches need a player that reads TXL2.
+These instructions cover the 0.3.0 source build. Run `npm ci --ignore-scripts` and `npm run build:editor` with Node.js 22 or later. For a packaged build, check the version on the [release page](https://github.com/vaportown/texel/releases/latest). Detailed patches need a player that reads TXL2.
 
 1. Open `dist/Texel.html` offline and choose **Open file** to fit a WAV.
 2. Drag across the waveform or set **Start** and **Length**. Choose **Fit selection**. Detailed accepts 40 ms to 30 seconds. Compact accepts up to eight seconds.
@@ -27,6 +27,31 @@ These instructions cover the source build. Run `npm ci --ignore-scripts` and `np
 5. Save a Texel patch, a VST3 preset, or a stereo WAV. Use **Design JSON** to edit a detailed patch as [curves](docs/patch.md#write-a-design).
 
 The fit runs on your device. Use material you have permission to share. A patch can preserve recognizable details from the recording.
+
+## Change the strike of a single tap
+
+Start with **Deep kick** or fit a tap on a cup. Keep one impact and its decay in a selection up to five seconds long. Choose **Detailed** and **Hit**. The **Strike** tab appears when Texel finds a quick attack and a ringing body. If it stays hidden, trim out any other hits and fit again.
+
+1. Choose **Soft mallet** or **Hard stick**. Move **Contact hardness** between them to hear how the attack changes at the same pitch.
+2. Raise **Body damping** for a shorter ring. **Captured** centers the hardness and leaves damping alone. **Reset strike** restores both.
+3. For a fitted WAV, switch between **Play original**, **Play fit**, and **Play edit**. They share a clock and level. **Play edit** isolates the strike change. Play a key to hear other changes such as tuning or echo.
+
+The edit reshapes the attack and decay in the detailed layer. It keeps each measured frequency and phase. **Neural** blends in the unchanged compact sound. Save a detailed patch or VST3 preset to keep the edit. When you reopen it, that sound becomes the starting point. Keep a separate copy of the original for later comparisons.
+
+Use the same operation from JavaScript. Pass the captured patch to each edit to compare different settings.
+
+```js
+import {canEditStrike, editStrike, presets, vstPreset} from '@vaportown/texel'
+
+const kick = presets.find(p => p.name === 'Deep kick')
+if (canEditStrike(kick)) {
+  const mallet = editStrike(kick, {hardness: 0})
+  const stick = editStrike(kick, {hardness: 1, damping: .4})
+  const bytes = vstPreset(stick)
+}
+```
+
+Both controls accept values from 0 to 1. The defaults of `hardness: .5` and `damping: 0` keep the captured patch intact. For a browser fit, `strikePreview(preview, editedPatch)` takes the result of `fitWithPreview` and returns matched stereo arrays in `original`, `fitted`, and `edited` at the source sample rate.
 
 ## Use the command line
 
@@ -84,7 +109,7 @@ The [playback filter](core/Spectral.h) caps the high edge at 48.5% of the sample
 Run `npm pack` in the source checkout. Install the resulting tarball in your project, substituting its path below.
 
 ```sh
-npm install ../texel/vaportown-texel-0.2.0.tgz
+npm install ../texel/vaportown-texel-0.3.0.tgz
 ```
 
 Fit a sound in Node or render a factory patch from any ES module. The JavaScript defaults are compact analysis and PCM16 output. Set the quality on both the reader and the fitter for longer sounds.

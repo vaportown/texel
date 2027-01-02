@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {readFileSync, realpathSync} from 'node:fs'
 import {chromium, webkit} from 'playwright-core'
-import {catalog, encodeWav, presets, readPreset, readWav} from '../index.mjs'
+import {pitchedTap,tap} from './tap.mjs'
+import {catalog, editStrike, encodeWav, presets, readPreset, readWav} from '../index.mjs'
 import {checkDials} from './dials.mjs'
 
 const {registry, server} = createRequire(import.meta.url)('playwright-core/lib/coreBundle')
@@ -277,6 +278,70 @@ for (const type of [chromium, webkit]) {
     assert.equal(readPreset((await downloadSound('vstpreset')).bytes).space,Math.fround(.01))
     await page.click('#reset')
     assert.equal(readPreset((await downloadSound('vstpreset')).bytes).version,1)
+
+    const strike = panel.getByRole('tab',{name:'Strike'})
+    assert.ok(await strike.isHidden())
+    await page.locator('#file').setInputFiles({...file,name:'cup.wav',buffer:Buffer.from(encodeWav(tap()))})
+    await page.waitForFunction(()=>/Fitted.*hit/.test(document.querySelector('#status').textContent))
+    const unedited = readPreset((await downloadSound('vstpreset')).bytes)
+    await strike.click()
+    assert.ok(await page.locator('#edited').isHidden())
+    await panel.getByRole('button',{name:'Soft mallet'}).click()
+    assert.ok(await page.locator('#edited').isVisible())
+    assert.ok(await page.isEnabled('#reset'))
+    const softer = readPreset((await downloadSound('vstpreset')).bytes)
+    assert.equal(softer.detail === editStrike(unedited,{hardness:0}).detail,true)
+    await page.evaluate(()=>window.begin.length=0)
+    await page.click('#edited')
+    await page.waitForFunction(()=>window.playing?.())
+    await page.click('#original')
+    await page.click('#fitted')
+    const starts = await page.evaluate(()=>window.begin)
+    assert.equal(starts.length,3)
+    assert.deepEqual(starts[0],starts[1])
+    assert.deepEqual(starts[1],starts[2])
+    assert.equal(starts[2][1],43200)
+    await panel.getByRole('button',{name:'Hard stick'}).click()
+    assert.equal(await page.getAttribute('#fitted','aria-pressed'),'false')
+    await panel.getByRole('slider',{name:'Body damping'}).press('ArrowRight')
+    const hard = readPreset((await downloadSound('vstpreset')).bytes)
+    assert.equal(hard.detail === editStrike(unedited,{hardness:1,damping:.01}).detail,true)
+    for (const width of [320,375,700,1280]) {
+      await page.setViewportSize({width,height:960})
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth))
+      assert.ok(await panel.evaluate(el=>[...el.shadowRoot.querySelectorAll('.pages button,.strike button,.strike input')]
+        .every(node=>node.offsetWidth && node.getBoundingClientRect().right <= el.getBoundingClientRect().right)))
+      if (shots) await page.screenshot({path:shots+'/'+type.name()+'-strike-'+width+'.png',fullPage:true})
+    }
+    await panel.getByRole('button',{name:'Reset strike'}).click()
+    assert.ok(await page.locator('#edited').isHidden())
+    assert.ok(await page.isDisabled('#reset'))
+    assert.deepEqual(readPreset((await downloadSound('vstpreset')).bytes),unedited)
+    await panel.getByRole('button',{name:'Soft mallet'}).click()
+    await panel.locator('[data-mode="0.5"]').click()
+    assert.ok(await strike.isHidden())
+    assert.ok(await page.locator('#edited').isHidden())
+    await panel.locator('[data-mode="0"]').click()
+    await page.click('#reset')
+    await strike.click()
+    assert.equal(await panel.locator('#hardness').inputValue(),'50')
+
+    const mono = pitchedTap()
+    const pitched = encodeWav([mono,mono],16000,{format:'float32'})
+    await page.locator('#file').setInputFiles({...file,name:'pitched.wav',buffer:Buffer.from(pitched)})
+    await page.waitForFunction(()=>/Fitted.*note/.test(document.querySelector('#status').textContent))
+    assert.ok(await strike.isHidden())
+    await panel.locator('[data-mode="0"]').click()
+    await strike.click()
+    await panel.getByRole('button',{name:'Hard stick'}).click()
+    assert.ok(await page.locator('#edited').isVisible())
+    await page.evaluate(()=>window.begin.length=0)
+    await page.click('#edited')
+    await page.waitForFunction(()=>window.begin.length === 3)
+    assert.deepEqual(await page.evaluate(()=>window.begin.map(x=>x[1])),[4800,4800,4800])
+    await panel.locator('[data-mode="0.5"]').click()
+    assert.ok(await page.locator('#edited').isHidden())
+    assert.equal(await page.getAttribute('#edited','aria-pressed'),'false')
     assert.deepEqual(errors, [])
     console.log('Offline fit, matched comparison, trim, playback, edit, export, and recovery passed.')
   } finally {

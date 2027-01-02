@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {defaults as advanced,parameters} from '../src/patch.mjs'
 import {plot} from '../src/plot.mjs'
+import {strikeDetail,strikeStart} from '../src/strike.mjs'
 
 // One control surface for WebKit in a plug-in and for an ordinary web page.
 // No requests, file access, or evaluation of preset text.
@@ -120,6 +121,14 @@ import {plot} from '../src/plot.mjs'
     .pages button[aria-selected=true]{color:var(--accent);border-bottom-color:var(--accent)}
     .pages .group{margin-left:auto;align-self:center;font-size:12px;color:#babbbd}
     .rack{display:grid;align-items:center;grid-template-columns:repeat(7,1fr);margin:0 -10px}
+    .strike{display:grid;align-items:center;grid-template-columns:1.3fr 1fr auto;gap:26px;padding:0 8px}
+    .strike label{display:block;font-size:13px}
+    .strike output{float:right;color:var(--accent)}
+    .strike input{display:block;width:100%;height:28px;accent-color:var(--accent)}
+    .strike button{padding:6px 9px;background:#161719;color:#e8e6de;font-size:12px}
+    .strike .tips{display:flex;justify-content:space-between;color:var(--sub);font-size:12px}
+    .tips button{padding:5px 7px;background:#1b1c1e}
+    .tips button[aria-pressed=true]{background:var(--accent);color:#181718}
     .control{display:flex;align-items:center;flex-direction:column;gap:6px;min-width:0;font-size:13px;color:#e7e6e3}
     .control + .control{border-left:1px solid #ffffff0c}
     .control output{color:#bbbcc0;white-space:nowrap;text-align:center;font-size:11px}
@@ -132,7 +141,7 @@ import {plot} from '../src/plot.mjs'
       border:1px solid #141516;box-shadow:inset 0 1.5px 1px #ffffff40,0 2px 2px #0e0e10,0 5px 6px #0007,0 0 0 2px #18191c}
     .pointer{position:absolute;inset:0;transform:rotate(var(--degrees))}
     .pointer:after{content:'';position:absolute;width:3px;height:30%;top:7%;left:calc(50% - 1.5px);background:#fff6ed;border-radius:3px}
-    input[type=range]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ns-resize;touch-action:none}
+    .knob input[type=range]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ns-resize;touch-action:none}
     .control:focus-within output,.control:hover output{color:var(--accent)}
     .keyrow{gap:14px;min-width:0}
     .transpose{text-align:center;flex:0 0 71px;color:#c3c5c8;font-size:12px}
@@ -161,6 +170,8 @@ import {plot} from '../src/plot.mjs'
       .badge{font-size:21px}.badge svg{width:23px}
       .modes{width:100%}.modes button{flex:1}
       .bank{max-width:270px}
+      .strike{grid-template-columns:1fr auto;gap:14px;padding:0}
+      .strike>div:first-child{grid-column:1 / -1}
       .rack{margin:0;grid-template-columns:repeat(8,1fr);row-gap:15px}
       .control{grid-column:span 2;gap:5px;font-size:12px}
       .control:nth-child(5){grid-column:2/4;border:0}
@@ -171,6 +182,7 @@ import {plot} from '../src/plot.mjs'
       .info{left:10px;right:10px;gap:10px;font-size:10px}
     }
     @container (max-width:505px){.info .layers{display:none}}
+    @container (max-width:415px){.pages button{padding:0 2px;font-size:11px}.pages [role=tablist]{gap:1px}}
     @container (max-width:370px){
       .unit{padding:11px;gap:11px;grid-template-rows:auto 120px 34px auto 85px}
       .pages button{padding:0 2px;font-size:11px}
@@ -211,12 +223,27 @@ import {plot} from '../src/plot.mjs'
       <span class="layers"></span><span>Root <b class="root"></b></span><span>Length <b class="time"></b></span></div>
     </div>
     <div class="pages">
-      <div role="tablist" aria-label="Controls">${pages.map((name,i) =>
+      <div role="tablist" aria-label="Controls">${pages.concat('Strike').map((name,i) =>
         `<button role="tab" type="button" id="page-${i}" aria-controls="rack-${i}" data-page="${i}">${name}</button>`).join('')}</div>
       <span class="group"></span>
     </div>
     ${pages.map((_,i) => `<div class="rack" role="tabpanel" id="rack-${i}" aria-labelledby="page-${i}" ${i?'hidden':''}>
       ${Array.from({length:7},(_,j)=>dial((i ? 1+7*i : 0)+j)).join('')}</div>`).join('')}
+    <div class="strike" role="tabpanel" id="rack-5" aria-labelledby="page-5" hidden>
+      <div><label for="hardness">Contact hardness <output></output></label>
+        <input type="range" id="hardness" aria-label="Contact hardness" min="0" max="100" value="50">
+        <div class="tips">
+          <button type="button" data-hardness="0">Soft mallet</button>
+          <button type="button" data-hardness="50">Captured</button>
+          <button type="button" data-hardness="100">Hard stick</button>
+        </div>
+      </div>
+      <div><label for="loss">Body damping <output></output></label>
+        <input type="range" id="loss" aria-label="Body damping" min="0" max="100" value="0">
+        <div class="tips"><span>Ring out</span><span>Damped</span></div>
+      </div>
+      <button type="button" class="restore">Reset strike</button>
+    </div>
     <div class="keyrow"><div class="transpose">Octave<div class="octaves">
       <button type="button" data-octave="-1" aria-label="Lower octave">−</button>
       <button type="button" data-octave="1" aria-label="Higher octave">+</button>
@@ -239,7 +266,7 @@ import {plot} from '../src/plot.mjs'
       this.tabs.forEach((tab, i) => {
         tab.onclick = () => this.page(i)
         tab.onkeydown = e => {
-          const n = this.tabs.length
+          const n = this.tabs.length - Number(this.tabs.at(-1).hidden)
           const index = {ArrowLeft:(i+n-1)%n, ArrowRight:(i+1)%n, Home:0, End:n-1}[e.key]
           if (!Number.isInteger(index)) return
           e.preventDefault()
@@ -247,7 +274,23 @@ import {plot} from '../src/plot.mjs'
           this.tabs[index].focus()
         }
       })
+      this.tabs.at(-1).hidden = true
       this.page(0)
+      this.hardness = this.get('#hardness')
+      this.loss = this.get('#loss')
+      for (const input of [this.hardness,this.loss]) {
+        input.oninput = () => this.strikeLabels()
+        input.onchange = () => this.strike()
+      }
+      for (const b of this.all('[data-hardness]')) b.onclick = () => {
+        this.hardness.value = b.dataset.hardness
+        this.strike()
+      }
+      this.get('.restore').onclick = () => {
+        this.hardness.value = '50'
+        this.loss.value = '0'
+        this.strike()
+      }
       this.root = 60
       this.base = 60
       this.playing = -1
@@ -300,7 +343,7 @@ import {plot} from '../src/plot.mjs'
         this.base += Number(b.dataset.octave) * 12
         this.keyboard()
       }
-      this.all('input').forEach(input => {
+      this.all('.knob input').forEach(input => {
         const id = Number(input.dataset.id)
         let drag
         input.onpointerdown = e => {
@@ -368,7 +411,28 @@ import {plot} from '../src/plot.mjs'
       if (port) port.postMessage(detail)
       else this.dispatchEvent(new CustomEvent('texel-change', {detail, bubbles: true}))
     }
-    // The host protocol reserves 8, 9 and 10 for program and key events.
+    strikeLabels() {
+      for (const input of [this.hardness,this.loss])
+        input.previousElementSibling.querySelector('output').textContent = input.value+'%'
+      for (const b of this.all('[data-hardness]'))
+        b.setAttribute('aria-pressed',String(b.dataset.hardness === this.hardness.value))
+      this.get('.restore').disabled = this.hardness.value === '50' && this.loss.value === '0'
+    }
+    strike() {
+      if (this.tabs.at(-1).hidden) return
+      this.strikeLabels()
+      this.stopKeys()
+      const hardness = Number(this.hardness.value)/100, damping = Number(this.loss.value)/100
+      const detail = [11,hardness,1,damping,this.source]
+      const port = window.webkit?.messageHandlers?.texel
+      if (port) {
+        // The WebKit panel can run the same transform as connectEditor.
+        // Send bounded TXL2 curves to the native controller on commit only.
+        detail.push(strikeDetail(this.captured,this.duration,{hardness,damping}))
+        port.postMessage(detail)
+      } else this.dispatchEvent(new CustomEvent('texel-change',{detail,bubbles:true}))
+    }
+    // The host protocol reserves 8 through 11 for program, keys and strike.
     parameter(id, value, phase) {
       this.send(id < 8 ? id : id + 8, value, phase)
     }
@@ -376,6 +440,7 @@ import {plot} from '../src/plot.mjs'
       for (const finish of this.drags.values()) finish()
     }
     page(index) {
+      if (this.tabs[index].hidden) return
       this.finishDrags()
       this.tabs.forEach((tab, i) => {
         tab.tabIndex = index === i ? 0 : -1
@@ -394,7 +459,21 @@ import {plot} from '../src/plot.mjs'
       this.onBlur()
       this.send(8, i)
     }
-    update({name, values, root, duration, factory, playing = -1, envelope, catalog, detail}) {
+    update({name, values, root, duration, factory, playing = -1, envelope, catalog, detail,
+            source, captured, hardness, damping}) {
+      if (source !== undefined && (source !== this.source || this.currentHardness !== hardness ||
+          this.currentDamping !== damping)) {
+        if (source !== this.source) {
+          this.source = source
+          this.captured = captured || detail
+          this.supportsStrike = strikeStart(this.captured,duration) !== undefined
+        }
+        this.currentHardness = hardness
+        this.currentDamping = damping
+        this.hardness.value = String(hardness*100)
+        this.loss.value = String(damping*100)
+        this.strikeLabels()
+      }
       if (catalog && this.catalog !== catalog) {
         this.catalog = catalog
         this.bank.replaceChildren()
@@ -452,7 +531,7 @@ import {plot} from '../src/plot.mjs'
     }
 
     paint() {
-      this.all('input').forEach(input => {
+      this.all('.knob input').forEach(input => {
         const i = Number(input.dataset.id)
         const dial = input.parentElement, v = this.values[i]
         const unit = units(i, v, this.values[7])
@@ -473,6 +552,9 @@ import {plot} from '../src/plot.mjs'
       this.all('[data-mode]').forEach(b => {
         b.setAttribute('aria-pressed', String(this.values[7] === Number(b.dataset.mode)))
       })
+      const strike = this.tabs.at(-1)
+      strike.hidden = !this.supportsStrike || this.values[7] !== 0
+      if (strike.hidden && strike.tabIndex === 0) this.page(0)
       this.lengthSeconds = this.duration * 2 ** (4 * this.values[4] - 2)
       this.get('.time').textContent = this.lengthSeconds.toFixed(2) + ' s'
       this.lights()

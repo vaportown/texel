@@ -10,6 +10,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -71,7 +72,7 @@ bool checkDials(WKWebView* page) {
         const editor = document.querySelector('texel-editor')
         const root = editor.shadowRoot
         const input = i => root.querySelector('input[data-id="' + i + '"]')
-        for (const tab of root.querySelectorAll('[data-page]')) {
+        for (const tab of root.querySelectorAll('[data-page]:not(#page-5)')) {
             tab.click()
             const knobs = root.querySelectorAll('.rack:not([hidden]) .knob canvas')
             if (knobs.length !== 7 || ![...knobs].every(canvas => {
@@ -274,9 +275,57 @@ void checkPanel(IEditController* controller, IAudioProcessor* processor) {
             return !page.loading && js(page, @"document.querySelector('texel-editor')?.factory === 2");
         }, "Reopened editor did not restore the factory patch");
         REQUIRE(checkDials(page));
+
+        // A short factory impact exercises the same TXL2 curves as an import.
+        REQUIRE(js(page, @"document.querySelector('texel-editor').choose(36); true"));
+        waitFor([&] {
+            return js(page, @"!document.querySelector('texel-editor').shadowRoot.querySelector('#page-5').hidden");
+        }, "Single hit did not enable strike controls");
+        REQUIRE(controller->setParamNormalized(texel::Color, .375) == kResultOk);
+        const auto gestures = listener->changes;
+        auto save = [&] {
+            MemoryStream state;
+            REQUIRE(component->getState(&state) == kResultOk);
+            const auto* data = reinterpret_cast<const unsigned char*>(state.getData());
+            return std::vector<unsigned char>(data, data + state.getSize());
+        };
+        const auto before = save();
+        REQUIRE(js(page, @"(() => { const el=document.querySelector('texel-editor'), r=el.shadowRoot;"
+            "el.page(5); if (!r.querySelector('#hardness').offsetWidth || document.body.scrollHeight > 490) return false;"
+            "r.querySelector('[data-hardness=\"0\"]').click(); return true })()"));
+        waitFor([&] { return save() != before; }, "Soft mallet did not reach component state");
+        auto edited = save();
+        REQUIRE(edited.size() == before.size() && controller->getParamNormalized(texel::Color) == .375);
+        REQUIRE(js(page, @"document.querySelector('texel-editor').send(9,60,1); true"));
+        waitFor([&] { return peak(processor) > 0; }, "Strike edit did not play");
+        REQUIRE(view->removed() == kResultOk && !parent.subviews.count);
+        REQUIRE(view->attached((__bridge void*)parent, kPlatformTypeNSView) == kResultOk);
+        page = (WKWebView*)parent.subviews.firstObject;
+        waitFor([&] {
+            return !page.loading && js(page, @"document.querySelector('texel-editor')?.currentHardness === 0");
+        }, "Reopened view lost the strike value");
+        REQUIRE(js(page, @"(() => { const el=document.querySelector('texel-editor'); el.page(5);"
+            "const loss=el.shadowRoot.querySelector('#loss'); loss.value='60';"
+            "loss.dispatchEvent(new Event('change')); return true })()"));
+        waitFor([&] { return save() != edited; }, "Body damping did not reach component state");
+        REQUIRE(js(page, @"document.querySelector('texel-editor').shadowRoot.querySelector('.restore').click();true"));
+        waitFor([&] { return save() == before; }, "Strike reset did not restore the exact captured curves");
+        REQUIRE(js(page, @"window.oldSource=document.querySelector('texel-editor').source; true"));
+        MemoryStream recalled(edited.data(), edited.size());
+        REQUIRE(component->setState(&recalled) == kResultOk && save() == edited);
+        waitFor([&] {
+            return js(page, @"document.querySelector('texel-editor').source !== oldSource");
+        }, "Recall did not change the strike source");
+        REQUIRE(js(page, @"(() => { const el=document.querySelector('texel-editor');"
+            "if (el.currentHardness !== .5 || el.currentDamping !== 0 || el.captured !== el.detail) return false;"
+            "const send=x=>window.webkit.messageHandlers.texel.postMessage(x);"
+            "send([11,1,1,0,oldSource,el.detail]); send([11,0,1,0,el.source,'AA==']);"
+            "send([11,true,1,0,el.source,el.detail]); el.send(9,60,1); return true })()"));
+        waitFor([&] { return peak(processor) > 0; }, "Recalled strike did not play");
+        REQUIRE(save() == edited && listener->changes == gestures && listener->valid);
         REQUIRE(view->removed() == kResultOk && !parent.subviews.count);
         REQUIRE(controller->setComponentHandler(nullptr) == kResultOk);
         std::cout << "Offscreen panel passed 35 Blood dials, drag, automation, cancellation, two views, "
-                     "recall, preset, preview, detach, and reopen tests.\n";
+                     "recall, preset, preview, strike, detach, and reopen tests.\n";
     }
 }
