@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {fit, fitAsync, fitWithPreview, fitVocoder, freezeVocoder, vocode, extractNoise, fitNoiseLayer, design, readDesign, bounce, exportWav, extendPatch, compactPatch, createEngine,
+import {canEditStrike, editStrike, strikePreview, fit, fitAsync, fitWithPreview, fitVocoder, freezeVocoder, vocode, extractNoise, fitNoiseLayer, design, readDesign, bounce, exportWav, extendPatch, compactPatch, createEngine,
   createTexel, presets, catalog, parameters, readWav, encodeWav, validatePatch,
   type CompactPatch, type DetailedPatch, type FitOptions, type Stereo} from '@vaportown/texel'
 
@@ -64,6 +64,12 @@ export async function inBrowser(context: AudioContext, signal: AbortSignal) {
   const state: DetailedPatch = sample.patch
   const reference: Stereo = sample.original
   const rendered: Stereo = sample.fitted
+  if (canEditStrike(state)) {
+    const strike: DetailedPatch = editStrike(state,{hardness:1,damping:.1})
+    const changed: Stereo = strikePreview(sample,strike).edited
+    // @ts-expect-error Strike uses the captured frequencies.
+    editStrike(state,{tune:.6})
+  }
   const player = await createTexel(context,{patch:p})
   player.pressure(.55,3)
   player.wheel(.4)

@@ -6,7 +6,8 @@ import {execFileSync} from 'node:child_process'
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
-import {extendPatch, fit, presets, render, vstPreset} from '../index.mjs'
+import {tap} from '../test/tap.mjs'
+import {editStrike, extendPatch, fit, presets, render, vstPreset} from '../index.mjs'
 import {packDetail} from '../src/detail.mjs'
 
 if (process.argv.length !== 4) throw new Error('Use node plugin/compare.mjs CHECKER BUNDLE.')
@@ -25,7 +26,10 @@ try {
     chorus:.67, delay:.4, feedback:.44, echo:.31, space:.49}
   const struck = {...instrument, name:'Strike', mode:'note', sensitivity:.32, loop:0,
     touch:.25, keyTime:1, keyPan:.5, drift:.6, taper:.85}
-  for (const [n, sound] of [...presets, instrument, effects, struck, {...patch, width: .22, color: .72}].entries()) {
+  const impact = fit(tap('cup'),48000,{quality:'detailed'})
+  const soft = {...editStrike(impact,{hardness:0}),name:'Soft cup'}
+  const hard = {...editStrike(impact,{hardness:1,damping:.6}),name:'Damped stick'}
+  for (const [n, sound] of [...presets, instrument, effects, struck, soft, hard, {...patch, width: .22, color: .72}].entries()) {
     const path = join(tmp, n + '.vstpreset')
     const output = join(tmp, n + '.f32')
     writeFileSync(path, vstPreset(sound), {flag: 'wx'})

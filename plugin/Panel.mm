@@ -33,7 +33,7 @@ bool number(id value) {
     NSTimer* timer;
     bool sentCatalog;
     bool refreshValues;
-    unsigned revision;
+    unsigned revision, source;
     int playing;
     float shown[texel::Parameters];
     bool dragging[texel::Parameters];
@@ -49,8 +49,8 @@ bool number(id value) {
     WKWebViewConfiguration* config = [[WKWebViewConfiguration alloc] init];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
-    NSString* source = [NSString stringWithUTF8String:editorSource];
-    WKUserScript* editor = [[WKUserScript alloc] initWithSource:source
+    NSString* script = [NSString stringWithUTF8String:editorSource];
+    WKUserScript* editor = [[WKUserScript alloc] initWithSource:script
         injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES];
     [config.userContentController addUserScript:editor];
     [config.userContentController addScriptMessageHandler:self name:@"texel"];
@@ -95,13 +95,23 @@ bool number(id value) {
         sentCatalog = true;
     }
     // The selected state belongs to the UI thread. Transfer the curves
-    // once per program, never while streaming key and parameter changes.
+    // on recall or a strike edit, never while streaming keys or dials.
     if (changed) {
-        NSMutableArray* points = [NSMutableArray arrayWithCapacity:texel::Points];
-        for (int i = 0; i < texel::Points; ++i) [points addObject:@(state.envelope[i])];
-        data[@"envelope"] = points;
+        if (source != state.source) {
+            NSMutableArray* points = [NSMutableArray arrayWithCapacity:texel::Points];
+            for (int i = 0; i < texel::Points; ++i) [points addObject:@(state.envelope[i])];
+            data[@"envelope"] = points;
+        }
         NSData* detail = [NSData dataWithBytes:state.detail->bytes length:state.detail->size];
         data[@"detail"] = [detail base64EncodedStringWithOptions:0];
+        data[@"source"] = @(state.source);
+        data[@"hardness"] = @(state.hardness);
+        data[@"damping"] = @(state.damping);
+        if (source != state.source && state.captured->size) {
+            NSData* base = [NSData dataWithBytes:state.captured->bytes length:state.captured->size];
+            data[@"captured"] = [base base64EncodedStringWithOptions:0];
+        }
+        source = state.source;
         revision = state.revision;
     }
     // Patch names are user text. WebKit passes them as arguments, outside the script.
@@ -143,6 +153,7 @@ bool number(id value) {
 - (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation {
     loaded = true;
     sentCatalog = false;
+    source = 0;
     [self refresh];
 }
 
@@ -159,6 +170,18 @@ bool number(id value) {
         ![message.name isEqualToString:@"texel"] ||
         ![message.body isKindOfClass:NSArray.class]) return;
     NSArray* args = message.body;
+    if (args.count == 6) {
+        for (unsigned i = 0; i < 5; ++i) if (!number(args[i])) return;
+        const double contact = [args[1] doubleValue], loss = [args[3] doubleValue];
+        if ([args[0] doubleValue] != 11 || [args[2] doubleValue] != 1 ||
+            contact < 0 || contact > 1 || loss < 0 || loss > 1 || [args[4] doubleValue] != source ||
+            ![args[5] isKindOfClass:NSString.class] ||
+            [args[5] length] > 4 * ((texel::MaxDetail + 2) / 3)) return;
+        NSData* bytes = [[NSData alloc] initWithBase64EncodedString:args[5] options:0];
+        if (bytes.length) host->strike(source, float(contact), float(loss),
+            static_cast<const unsigned char*>(bytes.bytes), unsigned(bytes.length));
+        return;
+    }
     if (args.count != 3 || !number(args[0]) || !number(args[1]) || !number(args[2])) return;
     const double code = [args[0] doubleValue], value = [args[1] doubleValue];
     const double action = [args[2] doubleValue];

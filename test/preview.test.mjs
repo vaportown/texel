@@ -5,7 +5,7 @@ import {comparison} from '../web/preview.mjs'
 
 const clip = () => ({original:[new Float32Array(800)], fitted:[new Float32Array(800)],sampleRate:8000})
 
-function setup(resume = async () => {}) {
+function setup(resume = async () => {}, failAt = 1) {
   const sources = [], levels = [], changes = [], errors = []
   globalThis.matchMedia = () => ({matches:true})
   globalThis.cancelAnimationFrame = () => {}
@@ -17,7 +17,7 @@ function setup(resume = async () => {}) {
       const node = {
         connect() {},
         start(t) {
-          if (sources[1] === this) throw Error('Device disconnected')
+          if (sources[failAt] === this) throw Error('Device disconnected')
           this.begin = t
         },
         stop() {
@@ -69,5 +69,22 @@ test('a dismissed selection cannot play when the device becomes available',async
   await request
   assert.deepEqual(changes,[0,-1])
   assert.equal(sources.length,0)
+  assert.deepEqual(errors,[])
+})
+
+test('all three strike comparison sources start together and switch on the same clock',async () => {
+  const {player,changes,errors,sources,levels} = setup(undefined,-1)
+  const take = () => ({...clip(),edited:[new Float32Array(800)]})
+  await player.toggle(2,take)
+  assert.equal(sources.length,3)
+  assert.ok(sources.every(node=>node.begin === sources[0].begin))
+  assert.deepEqual(levels.map(l=>l.gain.value),[0,0,1])
+  for (const i of [0,1,2]) {
+    await player.toggle(i,()=>assert.fail('restarted comparison'))
+    assert.ok(levels.every((l,j)=>l.gain.value === Number(i===j) && l.gain.time === levels[0].gain.time))
+  }
+  await player.toggle(2,take)
+  assert.ok([...sources,...levels].every(node=>node.closed))
+  assert.deepEqual(changes,[2,0,1,2,-1])
   assert.deepEqual(errors,[])
 })
