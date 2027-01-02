@@ -84,7 +84,7 @@ bool number(id value) {
     NSMutableDictionary* data = [@{
         @"name": [NSString stringWithUTF8String:state.name],
         @"factory": @(state.factory), @"root": @(state.root), @"duration": @(state.duration),
-        @"playing": @(state.playing), @"values": values
+        @"playing": @(state.playing), @"values": values, @"programKind": @(state.performance)
     } mutableCopy];
     if (!sentCatalog) {
         NSMutableArray* programs = [NSMutableArray arrayWithCapacity:texel::FactoryCount];

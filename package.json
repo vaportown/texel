@@ -1,6 +1,6 @@
 {
   "name": "@vaportown/texel",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Fit a playable neural synthesizer to a sound. Render stereo in Node, Web Audio, or a VST3 host.",
   "license": "MIT",
   "type": "module",

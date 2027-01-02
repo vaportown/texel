@@ -85,3 +85,25 @@ design({tones:[[[0,300],[1,305]]]})
 extendPatch(p,{mode:.5})
 // @ts-expect-error Catch misspelled controls in a design.
 design({controls:{dampening:.5}})
+
+import {movement, prepareMovement, createMovementEngine, renderMovement, fitInstrument, instrumentRack,
+  performancePreset, readPerformanceProgram,
+  instrumentNote, instrumentPreset, prepareInstrument, createInstrumentEngine, fitAlternatives, connectMaker} from '@vaportown/texel'
+const gesture = movement({mode:'body', sources:[p], points:[[0,.5,.3],[1,.8,.3]]})
+const motionPlan = prepareMovement(gesture,48000)
+const movementVoice = createMovementEngine(motionPlan)
+movementVoice.move(.1,.2)
+movementVoice.follow()
+const gestureAudio: Stereo = renderMovement(gesture)
+const program = readPerformanceProgram(performancePreset(gesture,{color:.2,motion:.9}))
+const speed: number = program.controls.motion
+const take = {key:65,velocity:92,channels:gestureAudio,sampleRate:48000}
+const fittedPlan = prepareInstrument(fitInstrument([take]))
+const fittedVoice = createInstrumentEngine(fittedPlan)
+fittedVoice.on(65,.8,23,0)
+fittedVoice.bend(1,23)
+const noteAudio: Stereo = instrumentNote(fittedPlan,take)
+const state: Uint8Array = instrumentPreset(fittedPlan,take)
+const zoneBytes: Uint8Array = instrumentRack(fittedPlan).zones[0].state
+const cost: number = fitAlternatives(take).choices[0].error
+connectMaker({onApply: file=>{ console.log(file.name) }}).open({program:gesture})

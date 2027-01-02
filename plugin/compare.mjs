@@ -51,3 +51,4 @@ try {
 } finally {
   rmSync(tmp, {recursive: true, force: true})
 }
+await import('./compare-performances.mjs')

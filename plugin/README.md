@@ -2,7 +2,7 @@
 
 Use **TuneBuild → Texel** on a MIDI track. Load a `.vstpreset` from
 [tune.build/texel](https://tune.build/texel) through a host that supports VST3
-presets, or try the 60 factory sounds in the macOS editor. Saving a session
+presets, or try the 72 factory sounds in the macOS editor. Saving a session
 stores the patch, including its name, fitted model, and control values. You
 can reopen it without the source audio or a network connection.
 
@@ -23,9 +23,27 @@ Tune and Color light up from their center marks. The other dials fill
 clockwise. While you drag, the pointer controls that dial and the host
 can automate the others. Releasing the pointer restores the host value.
 
+## Play a movement or a mapped instrument
+
+Choose **Metal pulse** in the macOS menu and sustain a chord. Turn Motion
+to change the path speed and Noise to change the coupling between bodies.
+Under Modulation, turn **Source** up to hear the exciter. Hosts list this
+control as **Neural** (ID 21). For phase sounds, Noise adjusts feedback.
+For grain clouds, it adjusts scatter. The wheel adds to these amounts.
+Color controls the material, frequency ratio, or grain length. Pressure
+raises the vertical position. Each of the four voices follows its own path.
+
+Load a full keyboard or kit preset from the [instrument builder](../README.md#build-a-playable-instrument).
+These instruments have twelve voices. Set Motion below center for tremolo
+or above center for vibrato. Time changes pitch and speed together.
+Color, Noise, and pressure adjust brightness. Neural has no effect on
+prepared layers and is disabled in the Mac editor. The host saves the
+controls and audio data together. Use the browser builder to edit the
+mapping, sources, or gesture itself.
+
 ## Change the strike
 
-In Texel 0.3.0, choose **Deep kick** and open **Strike**. Play a key after each change to compare **Soft mallet**, **Captured**, and **Hard stick**. **Contact hardness** moves between them. **Body damping** shortens the ring. The Damping dial under Space affects reverb separately.
+Choose **Deep kick** and open **Strike**. Play a key after each change to compare **Soft mallet**, **Captured**, and **Hard stick**. **Contact hardness** moves between them. **Body damping** shortens the ring. The Damping dial under Space affects reverb separately.
 
 The tab appears in **Hit** mode for detailed patches with a single quick impact and a decaying tone up to five seconds long. Each edit stops active voices and updates the detailed curves. The plug-in keeps the automation assignments for the 36 sound parameters. You can use **Reset strike** after closing and reopening the panel. Loading a saved preset or session makes the saved sound the starting point for further edits.
 
@@ -92,7 +110,7 @@ an optional system installer without installing either.
 ```sh
 bash plugin/package-mac.sh --local-dmg
 bash plugin/package-mac.sh --local
-(cd build/vst3 && shasum -a 256 -c Texel-0.3.0-macOS-local.dmg.sha256)
+(cd build/vst3 && shasum -a 256 -c Texel-0.4.0-macOS-local.dmg.sha256)
 node --test plugin/package-release.test.mjs
 ```
 
@@ -130,7 +148,7 @@ submits the image once, and waits up to 30 minutes. It checks the submission
 ID and SHA-256 against Apple's decision, staples a copy, validates the
 ticket, and asks Gatekeeper to assess the image. `--verify-dmg` checks the
 packaged copy again. After release review and a test on a separate Mac,
-distribute only `Texel-0.3.0-macOS.dmg` and its `.sha256` file.
+distribute only `Texel-0.4.0-macOS.dmg` and its `.sha256` file.
 
 To install, quit the audio host and open the disk image. In Finder, choose
 **Go > Go to Folder** and enter `~/Library/Audio/Plug-Ins/VST3/`. Create
@@ -161,7 +179,7 @@ Use the same commands without the `-dmg` suffix. Export
 the same team. The installer targets
 `/Library/Audio/Plug-Ins/VST3/Texel.vst3`. The script rejects installer
 scripts and relocation. Verify an upgrade on a disposable Mac before
-publishing `Texel-0.3.0-macOS.pkg` and its `.sha256` file.
+publishing `Texel-0.4.0-macOS.pkg` and its `.sha256` file.
 
 ## Build on Linux
 
@@ -181,11 +199,18 @@ node plugin/compare.mjs build/vst3/texel-check "$bundle"
 
 Texel accepts MIDI notes and writes 32-bit floating-point stereo at 8 to
 384 kHz. The VST3 class ID is `544558454C314A7D996C8D734EC251A3`. The
-component state is the same payload as [`encodePatch`](../src/patch.mjs).
+component state for one patch comes from [`encodePatch`](../src/patch.mjs).
 The processor accepts 12,480-byte TXL1 patches and TXL2 states up to
 199,206 bytes. Editing an extended parameter in a compact patch promotes
-it to TXL2. Invalid state leaves the last patch in place. A recall takes
-effect at the next audio block.
+it to TXL2.
+
+Full instruments use [`performanceState`](../src/performance.mjs) (TXP1,
+up to 22 MiB). The plug-in validates the playback data and allocates
+voices on the control thread. It plays prepared stereo layers, a cloud
+of grains, coupled resonators, or a phase oscillator with feedback.
+The embedded JSON is for reopening the instrument in the builder. The
+processor never evaluates it. A rejected recall leaves the previous
+sound in place. An accepted recall takes effect at the next audio block.
 
 Parameter IDs 0 through 7 are Level, Tune, Color, Motion, Time, Width, Noise,
 and Mode. [IDs 8 through 35](../docs/patch.md#parameters) cover shaping,
@@ -196,6 +221,8 @@ note expression can also send per-note tuning and pressure.
 
 The processor interpolates continuous host automation between sample
 offsets. Mode and Loop step at the event offset and affect new voices.
-The same [C++ renderer](../core/Texel.h) handles voice smoothing in native
-and WebAssembly builds. The bundle includes the Texel and Steinberg licenses.
+Single patches use the same [C++ renderer](../core/Texel.h) in native
+and WebAssembly builds. [Full instrument tests](compare-performances.mjs)
+compare the native and JavaScript players on overlapping notes at 48 kHz.
+The bundle includes the Texel and Steinberg licenses.
 The Mac bundle also includes the [Blood runtime notices](blood/Blood-LICENSE.txt).

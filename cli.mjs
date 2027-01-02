@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: MIT
 import {closeSync, constants, fstatSync, openSync, readSync, writeFileSync} from 'node:fs'
 import {parseArgs} from 'node:util'
+import {isPerformancePreset, movementCatalog, movementExample, performancePreset, readPerformanceProgram, renderInstrument,
+  renderMovement, validateInstrument, validateMovement} from './index.mjs'
 import {bounce, catalog, compactPatch, design, encodeWav, extractNoise, fit, fitNoiseLayer, fitVocoder, presets, readDesign,
   readPreset, readWav, render, validatePatch, vocode, vstPreset} from './index.mjs'
 
 const help = `texel presets
+texel movements
 texel fit INPUT.wav OUTPUT [--start S] [--seconds S] [--mode hit|note|texture]
           [--root MIDI] [--key-time 0..1] [--name NAME] [--seed N] [--quality detailed|compact]
 texel vocoder MODULATOR.wav OUTPUT [--start S] [--seconds S] [--name NAME] [--seed N]
@@ -21,6 +24,8 @@ texel render PATCH OUTPUT.wav [--seconds S] [--key MIDI] [--velocity 0..1] [--ga
              [--rate HZ] [--format pcm16|pcm24|float32]
 
 PATCH can be a factory name, a Texel JSON file, or a .vstpreset.
+Use preset or render with a movement name or a saved playable instrument.
+Full instrument presets require Texel 0.4. They include the editable source.
 For fit, vocoder, design, and preset, use .texel.json or .vstpreset for OUTPUT.
 Noise also accepts .wav.
 Fit reads up to 30 seconds. Choose compact for the eight-second TXL1 model.
@@ -58,14 +63,26 @@ function input(path, limit) {
 function load(path) {
   const factory = catalog.findIndex(p => p.name.toLowerCase() === path.toLowerCase())
   if (factory >= 0) return presets[factory]
-  const bytes = input(path, 1)
-  if (/\.vstpreset$/i.test(path)) return readPreset(bytes)
-  try { return validatePatch(JSON.parse(bytes)) }
+  const movement=movementCatalog.findIndex(p=>p.name.toLowerCase()===path.toLowerCase())
+  if(movement>=0)return movementExample(movement)
+  const vst=/\.vstpreset$/i.test(path)
+  const bytes = input(path, vst?23:2)
+  if (vst) return isPerformancePreset(bytes) ? readPerformanceProgram(bytes) : readPreset(bytes)
+  try {
+    const file=JSON.parse(bytes)
+    if(file?.format==='TXI1')return validateInstrument(file)
+    if(file?.format==='TXM1')return validateMovement(file)
+    return validatePatch(file)
+  }
   catch { throw Error('Choose a factory name, Texel JSON file, or .vstpreset.') }
 }
 
 function main([command, ...args]) {
   if (!command || ['--help', '-h', 'help'].includes(command)) return console.log(help)
+  if(command==='movements'&&!args.length){
+    for(const file of movementCatalog)console.log(file.name+'\t'+file.mode)
+    return
+  }
   if (command === 'presets' && !args.length) {
     for (const patch of catalog) console.log(patch.name + '\t' + patch.mode)
     return
@@ -86,7 +103,7 @@ function main([command, ...args]) {
     if (!v.trim() || !Number.isFinite(Number(v))) throw Error('Choose a number for --' + k + '.')
     values[k] = Number(v)
   }
-  let patch, data, gain
+  let patch, data, gain, macros
   if (command === 'fit' || command === 'vocoder' || command === 'noise') {
     const {start, seconds, quality = 'detailed', 'key-time':keyTime, ...controls} = values
     const {channels, sampleRate} = readWav(input(path, 128), {start, seconds, quality})
@@ -117,7 +134,16 @@ function main([command, ...args]) {
     let curves
     try { curves = JSON.parse(definition) } catch { throw Error('Choose a Texel design JSON file.') }
     patch = design(curves)
-  } else patch = load(path)
+  } else {
+    const loaded = load(path)
+    if (loaded.program) {
+      patch = loaded.program
+      macros = loaded.controls
+    } else patch = loaded
+  }
+  if(patch.format&&(values.compact||!['preset','render'].includes(command))){
+    throw new Error('Use preset or render for a playable instrument. Freeze one note in the editor for a compact patch.')
+  }
   if (values.compact) patch = compactPatch(patch)
   if (command === 'vocode') {
     if (!/\.wav$/i.test(output)) throw Error('Use a .wav output file.')
@@ -130,23 +156,25 @@ function main([command, ...args]) {
     if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 384000) {
       throw Error('Choose a whole number from 8000 to 384000 for --rate.')
     }
-    const note = {sampleRate,key,velocity,gate:values.gate}
+    const note = {sampleRate,key,velocity,gate:values.gate,...macros}
     if (seconds !== undefined && note.gate === undefined) {
       const release = patch.mode === 'hit' ? .01 : .26
       note.gate = Math.max(seconds - release,seconds*.75)
     }
-    const audio = seconds === undefined ? bounce(patch,note) : render(patch,{...note,seconds})
+    const audio = patch.format==='TXM1'?renderMovement(patch,{...note,seconds}):
+      patch.format==='TXI1'?renderInstrument(patch,{...note,seconds:seconds??(note.gate?note.gate+.1:undefined)}):
+      seconds === undefined ? bounce(patch,note) : render(patch,{...note,seconds})
     data = encodeWav(audio,sampleRate,{format})
   } else if (command === 'unpack') {
     if (!/\.json$/i.test(output)) throw Error('Use a .json output file.')
     data = JSON.stringify(readDesign(patch),null,2) + '\n'
   } else if (data === undefined) {
-    if (/\.vstpreset$/i.test(output)) data = vstPreset(patch)
+    if (/\.vstpreset$/i.test(output)) data = patch.format?performancePreset(patch,macros):vstPreset(patch)
     else if (/\.json$/i.test(output)) data = JSON.stringify(patch) + '\n'
     else throw Error('Use a .texel.json or .vstpreset output file.')
   }
   writeFileSync(output, data, {flag: 'wx', mode: 0o600})
-  console.log(patch.name + ' (' + patch.mode + ') → ' + output)
+  console.log(patch.name + ' (' + (patch.mode??patch.kind) + ') → ' + output)
   if (gain !== undefined) {
     const label = /\.wav$/i.test(output) ? 'Applied trim ' : 'Approximate source trim '
     console.log(label + (20*Math.log10(gain)).toFixed(2) + ' dB')
