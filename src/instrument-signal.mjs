@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: MIT
+import { plan } from './fft.mjs'
+import { readWav } from './wav.mjs'
+
+// An instrument uses a short isolated onset. Use ordinary patches for long
+// performances. Every endpoint shares this time base, including the sampler.
+export const rate = 48000,
+  frames = 60000,
+  seconds = frames / rate
+export const pair = () => [new Float32Array(frames), new Float32Array(frames)]
+export const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v))
+export function rms(channels) {
+  let sum = 0
+  for (const c of channels) for (const x of c) sum += x * x
+  return Math.sqrt(sum / (2 * channels[0].length))
+}
+export function peak(channels) {
+  let top = 0
+  for (const c of channels) for (const x of c) top = Math.max(top, Math.abs(x))
+  return top
+}
+export function normalize(audio, target) {
+  const multiplier = target / rms(audio)
+  if (!(multiplier > 0 && Number.isFinite(multiplier))) throw new Error('Choose an audible note.')
+  for (const c of audio) for (let i = 0; i < c.length; ++i) c[i] *= multiplier
+  return audio
+}
+
+// Apply the anti-alias filter before reducing the sample rate or raising a key.
+export function transpose([left, right = left], ratio) {
+  const out = pair()
+  if (ratio === 1) {
+    out[0].set(left.subarray(0, frames))
+    out[1].set(right.subarray(0, frames))
+    return out
+  }
+  const cut = Math.min(1, 1 / ratio),
+    radius = 16,
+    width = radius / cut
+  for (let i = 0; i < frames && i * ratio < left.length; i++) {
+    const t = i * ratio
+    let l = 0,
+      r = 0,
+      sum = 0
+    for (let j = Math.max(0, Math.ceil(t - width)); j <= Math.min(left.length - 1, t + width); j++) {
+      const x = (j - t) * cut * Math.PI
+      const w =
+        (Math.abs(x) < 1e-9 ? 1 : Math.sin(x) / x) *
+        (0.42 + 0.5 * Math.cos(x / radius) + 0.08 * Math.cos((2 * x) / radius))
+      l += left[j] * w
+      r += right[j] * w
+      sum += w
+    }
+    out[0][i] = l / sum
+    out[1][i] = r / sum
+  }
+  return out
+}
+
+function estimate(c, start) {
+  // Look for a persistent fundamental on the louder channel. This is
+  // advisory because an upper partial can obscure the actual note.
+  const a = new Float32Array(2400)
+  for (let i = 0; i < a.length; i++) {
+    for (let j = 0; j < 4; j++) a[i] += c[start + i * 4 + j] * 0.25
+  }
+  const average = a.reduce((s, v) => s + v, 0) / a.length
+  let energy = 0
+  for (let i = 0; i < a.length; i++) {
+    a[i] -= average
+    energy += a[i] * a[i]
+  }
+  if (energy < 1e-7) return null
+  const corr = []
+  for (let k = 0; k <= 412; k++) {
+    let s = 0,
+      p = 0,
+      q = 0
+    for (let i = k; i < a.length; i++) {
+      s += a[i] * a[i - k]
+      p += a[i] ** 2
+      q += a[i - k] ** 2
+    }
+    corr[k] = s / Math.sqrt(Math.max(1e-24, p * q))
+  }
+  const choices = []
+  for (let j = 5; j < corr.length - 1; j++) {
+    if (corr[j] > corr[j - 1] && corr[j] >= corr[j + 1]) choices.push(j)
+  }
+  const cutoff = Math.max(0.84, 0.92 * Math.max(...choices.map((i) => corr[i])))
+  const k = choices.find((i) => corr[i] >= cutoff)
+  if (k == null) return null
+  const lag = k + (0.5 * (corr[k - 1] - corr[k + 1])) / (corr[k - 1] - 2 * corr[k] + corr[k + 1])
+  return 69 + 12 * Math.log2(12000 / lag / 440)
+}
+export function prepareTake(channels, sampleRate) {
+  if (
+    !Array.isArray(channels) ||
+    ![1, 2].includes(channels.length) ||
+    !Number.isFinite(sampleRate) ||
+    sampleRate < 8000 ||
+    sampleRate > 192000
+  ) {
+    throw new TypeError('Choose mono or stereo audio at 8 to 192 kHz.')
+  }
+  for (const channel of channels) {
+    if (
+      !(channel instanceof Float32Array) ||
+      channel.length !== channels[0].length ||
+      channel.length > sampleRate * 4 ||
+      !channel.length
+    )
+      throw new RangeError('Choose one note up to four seconds long.')
+  }
+  const top = peak(channels)
+  if (!Number.isFinite(top) || top > 1.001)
+    throw new RangeError('Lower the gain. This recording exceeds full scale.')
+  if (top < 1e-4) throw new RangeError('Choose an audible note.')
+  const step = Math.round(sampleRate * 0.001),
+    len = channels[0].length
+  let maximum = 0
+  const curve = []
+  for (let i = 0; i < len; i += step) {
+    let p = 0
+    for (const c of channels) for (let j = i; j < Math.min(i + step, len); j++) p += c[j] ** 2
+    curve.push(p)
+    maximum = Math.max(maximum, p)
+  }
+  const start = curve.findIndex((x) => x >= maximum * 10 ** -3.2)
+  const at = Math.max(0, start * step - Math.round(0.008 * sampleRate))
+  if (len - at < Math.round(0.04 * sampleRate)) throw new RangeError('Keep at least 40 ms after the onset.')
+  const audio = transpose(
+    channels.map((c) => c.subarray(at)),
+    sampleRate / rate
+  )
+  const stop = Math.min(frames, Math.round(((len - at) * rate) / sampleRate))
+  const fade = Math.min(960, Math.floor(stop / 4))
+  for (const c of audio) {
+    for (let i = 0; i < 48; i++) c[i] *= i / 48
+    for (let i = 0; i < fade; i++) c[stop - 1 - i] *= i / fade
+    c.fill(0, stop)
+  }
+  if (!(rms(audio) >= 1e-5)) throw new RangeError('Choose a louder note.')
+  const levels = audio.map((c) => c.reduce((s, x) => s + x * x, 0))
+  const louder = audio[Number(levels[1] > levels[0])]
+  const detected = [960, 5760, 12000, 19200].map((k) => estimate(louder, k)).filter((x) => x != null)
+  const groups = detected.map((k) => detected.filter((x) => Math.abs(k - x) < 0.5))
+  const most = groups.sort((a, b) => b.length - a.length || b[0] - a[0])[0]
+  const pitch = most?.length >= 2 ? most.reduce((s, x) => s + x, 0) / most.length : null
+  return { audio, pitch, start: at / sampleRate, seconds: stop / rate }
+}
+
+export function readInstrumentTake(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length > 12 * 1024 * 1024)
+    throw new RangeError('Choose a WAV up to 12 MiB.')
+  const { channels, sampleRate, duration } = readWav(bytes, { seconds: 4, quality: 'detailed' })
+  if (duration > 4) throw new RangeError('Trim the recording to four seconds or less.')
+  return prepareTake(channels, sampleRate)
+}
+
+// Blend magnitudes and take phase from the weighted complex sum. Averaging
+// samples alone cancels partials on notes played with different phases.
+export function spectralBlend(clips, weights) {
+  if (clips.length === 1) return clips[0]
+  const { n, reverse, run, re, im } = plan(11),
+    half = n / 2,
+    hop = n / 4
+  const win = Float64Array.from({ length: n }, (_, i) => Math.sin(((i + 0.5) * Math.PI) / n))
+  const mag = new Float64Array(half + 1),
+    x = mag.slice(),
+    y = mag.slice()
+  const strongest = mag.slice(),
+    phaseX = mag.slice(),
+    phaseY = mag.slice()
+  const out = pair()
+  for (let start = hop - n; start < frames; start += hop) {
+    const lo = Math.max(0, -start),
+      hi = Math.min(n, frames - start)
+    for (let s = 0; s < 2; s++) {
+      mag.fill(0)
+      strongest.fill(0)
+      x.fill(0)
+      y.fill(0)
+      for (let j = 0; j < clips.length; j++) {
+        const c = clips[j][s],
+          weight = weights[j]
+        re.fill(0)
+        im.fill(0)
+        for (let i = lo; i < hi; i++) re[reverse[i]] = c[start + i] * win[i]
+        run()
+        for (let i = 0; i <= half; i++) {
+          const level = weight * Math.sqrt(re[i] * re[i] + im[i] * im[i])
+          if (level > strongest[i]) {
+            strongest[i] = level
+            phaseX[i] = re[i]
+            phaseY[i] = im[i]
+          }
+          mag[i] += level
+          x[i] += weight * re[i]
+          y[i] += weight * im[i]
+        }
+      }
+      for (let i = 0; i <= half; i++) {
+        const k = reverse[i],
+          j = reverse[(n - i) % n]
+        // Opposite polarities can erase the phase of the sum. Borrow the
+        // strongest contributor's phase only at these near-null bins.
+        if (x[i] * x[i] + y[i] * y[i] < 1e-12 * mag[i] * mag[i]) {
+          x[i] = phaseX[i]
+          y[i] = phaseY[i]
+        }
+        const gain = mag[i] / Math.sqrt(1e-24 + x[i] * x[i] + y[i] * y[i])
+        re[k] = re[j] = x[i] * gain
+        im[k] = -y[i] * gain
+        im[j] = y[i] * gain
+      }
+      run()
+      for (let i = lo; i < hi; i++) out[s][start + i] += (re[i] * win[i]) / (2 * n)
+    }
+  }
+  return out
+}

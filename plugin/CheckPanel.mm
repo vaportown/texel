@@ -178,7 +178,7 @@ void checkPanel(IEditController* controller, IAudioProcessor* processor) {
         // original browser codes 8-10 also operate the bank and keyboard.
         REQUIRE(js(page, @"(() => { const root=document.querySelector('texel-editor').shadowRoot;"
                           "const bank=root.querySelector('select');"
-                          "if (bank.options.length!==61 || bank.querySelectorAll('optgroup').length!==10) return false;"
+                          "if (bank.options.length!==73 || bank.querySelectorAll('optgroup').length!==13) return false;"
                           "bank.value='6'; bank.dispatchEvent(new Event('change')); return true })()"));
         waitFor([&] {
             return listener->restarts == 1 && js(page, @"(() => { const el=document.querySelector('texel-editor');"
@@ -276,6 +276,16 @@ void checkPanel(IEditController* controller, IAudioProcessor* processor) {
         }, "Reopened editor did not restore the factory patch");
         REQUIRE(checkDials(page));
 
+        // Select a full performance from the embedded bank and play a key.
+        REQUIRE(js(page, @"document.querySelector('texel-editor').choose(68); true"));
+        waitFor([&] {
+            return js(page, @"(() => { const el=document.querySelector('texel-editor');"
+                "return el.factory===68 && el.shadowRoot.querySelector('.layers').textContent==='Grain cloud' "
+                "&& !el.shadowRoot.querySelector('input[data-id=\"21\"]').disabled })()");
+        }, "Performance controls did not reach panel");
+        REQUIRE(js(page, @"document.querySelector('texel-editor').send(9,57,1); true"));
+        waitFor([&] { return peak(processor) > 0; }, "Silent factory movement");
+        REQUIRE(js(page, @"document.querySelector('texel-editor').send(9,57,0); true"));
         // A short factory impact exercises the same TXL2 curves as an import.
         REQUIRE(js(page, @"document.querySelector('texel-editor').choose(36); true"));
         waitFor([&] {

@@ -13,10 +13,13 @@
         {"action":"Edit Color and download a VST3 preset, WAV, and design.","expect":"The preset retains the edited value, the WAV includes the release, and the edited design reopens."},
         {"action":"Try a truncated WAV.","expect":"An error appears and the previous edit survives."},
         {"action":"Fit a take that starts with nine seconds of silence, then drag across the waveform.","expect":"The selection captures the late tone. Fitting it in Compact produces a one-second patch.","image":"chromium-trim-1280.png"},
-        {"action":"Switch to Detailed and cancel a new fit.","expect":"The compact patch stays playable. Remove the recording and reset a Space edit.","image":"webkit-trim-320.png"}
+        {"action":"Switch to Detailed and cancel a new fit.","expect":"The compact patch stays playable. Remove the recording and reset a Space edit.","image":"webkit-trim-320.png"},
+        {"action":"Build an instrument and draw a path across the pad.","expect":"The path plays, survives a VST3 round trip, and can be undone.","image":"chromium-maker-motion-1280.png"},
+        {"action":"Build a keyboard from four notes, cancel, and rebuild.","expect":"The keyboard responds after reopening the full preset.","image":"webkit-maker-keys-320.png"},
+        {"action":"Build a kit with a 6 KiB attack budget.","expect":"The saved attacks fit the budget. A truncated WAV leaves the kit playable.","image":"webkit-maker-kit-390.png"}
       ],
       "run": ["npm", "run", "test:browser"],
-      "sources": ["web/index.html", "web/app.mjs", "web/editor.js", "web/wave.js", "web/preview.mjs", "src/editor.mjs", "src/plot.mjs", "src/audition.mjs", "src/live.mjs", "src/texel-worker.js", "test/browser.mjs"]
+      "sources": ["web/index.html", "web/app.mjs", "web/editor.js", "web/wave.js", "web/preview.mjs", "src/editor.mjs", "src/plot.mjs", "src/audition.mjs", "src/live.mjs", "src/texel-worker.js", "src/maker.mjs", "src/maker-view.mjs", "src/maker-face.mjs", "src/maker-play.mjs", "src/maker-trial.mjs", "src/maker-worker.mjs", "test/maker.mjs", "test/browser.mjs"]
     }
   }
 }

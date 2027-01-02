@@ -1,6 +1,6 @@
 # Texel
 
-Turn one recording into a playable instrument for [Web Audio](https://tune.build/texel), [VST3](plugin/README.md), or Node.js. Texel learns how the tones, noise, and stereo image change over time.
+Turn recordings into a playable instrument for [Web Audio](https://tune.build/texel), [VST3](plugin/README.md), or Node.js. Texel learns how the tones, noise, and stereo image change over time.
 
 [![Texel editor with five control tabs, seven dials, and two octaves of keys](docs/texel.png)](https://tune.build/texel)
 
@@ -12,13 +12,62 @@ Try **Shoreline**. Hold a key past the seven-second mark and turn **Time** down.
 | Note | Transpose the sound and sustain its body until release | A reed, a bowed string, or a motor |
 | Texture | Scan the whole shape back and forth at the source pitch | Water, rain, or a room tone |
 
-The browser and the macOS plug-in share an editor. All three players use the [same eight-voice C++ synthesizer](core/Texel.h). A patch carries the model, its controls, and any detailed curves. It needs no sample folder, model download, or account.
+The browser and the macOS plug-in share the patch editor. All three players use the [same eight-voice C++ synthesizer](core/Texel.h) for single patches. A patch carries the model, its controls, and any detailed curves. It needs no sample folder, model download, or account.
 
 Start from any of the 60 sounds in the [bank](src/bank). Sustain **Vowel tide** and turn **Neural** on the Modulation tab to hear the compact model. Try **Bolt latch** in Hit mode. For a piano that decays under your fingers, select **Felt piano** and switch **Loop** off under Keys.
 
+## Build a playable instrument
+
+In the Texel 0.4.0 browser editor, choose **Build instrument**. In **Movement**, pick **Bow scrape** under **Starting sound**. Hold a key. Drag across the pad, pause, and reverse direction. Play the key again. The resonator responds to how fast you moved, and each new note follows your path.
+
+| Try | What to listen for |
+| --- | --- |
+| Coupled bodies | Lower **Coupling** to reduce energy transfer. Raise it and compare the decay. |
+| Phase & feedback | Start with **Tine lead**. Raise **Feedback** a little at a time. Listen to the edge of a note against a held chord. |
+| Grain cloud | Pick **Glass pad** and draw between its sources. Compare a moving path with a fixed position before adding scatter. |
+
+**Compare** matches the levels and shuffles the choices. Listen, vote, or call a tie to reveal the settings. Movement plays up to four notes at once. Draw up to 12 seconds. Held notes retrace the path.
+
+### Map a keyboard or kit
+
+1. In **Keys**, choose **Build** to try the example. For your own sound, use **Add WAVs** to replace the example with up to six isolated notes. Use mono or stereo WAVs up to four seconds each. Texel locates the onset and uses up to 1.25 seconds from each take.
+2. Check the suggested MIDI keys. Give each key the same velocity layers within a technique. For example, use keys 60 and 64 at velocities 36 and 112. Keep the keys within one octave. **Kit** allows independent keys and velocities.
+3. Give repeated takes the same key and velocity and enable **Vary repeats**. Select the **Technique** to play. Choose **Build**, then play at different velocities. **Blend layers** interpolates the spectrum between recordings. **Sustain** loops the body of a pitched note. Keys and kits play up to 12 voices.
+4. Choose **Find three fits** to compare three editable single patches for the selected take. To test the mapped instrument, use **Add reference** with a separate take at the pitch and velocity you want to test. Try **Compare** against the sampler. A sample can retain an attack that a fit misses.
+
+**Detailed fit** and **Compact fit** save models. **Hybrid** includes recorded attacks. Set their duration or share a byte budget across takes using the priority values. **Sampler** keeps the audio of the prepared notes. Listen to the choice before sharing it.
+
+### Save the result
+
+**Playable instrument** saves editable JSON for a keyboard or kit (TXI1) or movement (TXM1). **Full instrument** saves a VST3 preset (TXP1) for Texel 0.4.0 or later. It includes the builder data and prepared layers or synthesis sources. A host saves its parameter changes with the session. Reopening the preset in the builder restores the instrument before host automation. For older hosts running Texel 0.3.0, use **One layer** on a fitted instrument or **Freeze gesture** on a movement. Both produce one TXL2 sound.
+
+Render a movement from a checkout with Node.js 22 or later.
+
+```sh
+node cli.mjs movements
+node cli.mjs preset "Metal pulse" pulse.vstpreset
+node cli.mjs render pulse.vstpreset pulse.wav --key 57 --gate 3
+```
+
+Play the same program in JavaScript. Prepare the plan once per sample rate, outside the audio callback.
+
+```js
+import {movementExample, prepareMovement, createMovementEngine} from '@vaportown/texel'
+
+const plan = prepareMovement(movementExample(0), 48000)
+const player = createMovementEngine(plan)
+const left = new Float32Array(48000)
+const right = new Float32Array(48000)
+player.on(57, .8, 1)
+player.process(left, right)
+player.off(57, 1)
+```
+
+For mapped notes, use `fitInstrument`, `prepareInstrument`, and `createInstrumentEngine`. Both players accept note IDs, per-note pitch and pressure, the wheel, and the sustain pedal. See the [typed API](index.d.mts) for the source and playback options.
+
 ## Fit your own sound
 
-These instructions cover the 0.3.0 source build. Run `npm ci --ignore-scripts` and `npm run build:editor` with Node.js 22 or later. For a packaged build, check the version on the [release page](https://github.com/vaportown/texel/releases/latest). Detailed patches need a player that reads TXL2.
+These instructions cover the 0.4.0 source build. Run `npm ci --ignore-scripts` and `npm run build:editor` with Node.js 22 or later. For a packaged build, check the version on the [release page](https://github.com/vaportown/texel/releases/latest). Detailed patches need a player that reads TXL2.
 
 1. Open `dist/Texel.html` offline and choose **Open file** to fit a WAV.
 2. Drag across the waveform or set **Start** and **Length**. Choose **Fit selection**. Detailed accepts 40 ms to 30 seconds. Compact accepts up to eight seconds.
@@ -109,7 +158,7 @@ The [playback filter](core/Spectral.h) caps the high edge at 48.5% of the sample
 Run `npm pack` in the source checkout. Install the resulting tarball in your project, substituting its path below.
 
 ```sh
-npm install ../texel/vaportown-texel-0.3.0.tgz
+npm install ../texel/vaportown-texel-0.4.0.tgz
 ```
 
 Fit a sound in Node or render a factory patch from any ES module. The JavaScript defaults are compact analysis and PCM16 output. Set the quality on both the reader and the fitter for longer sounds.

@@ -6,6 +6,8 @@ import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {encodePatch} from '../src/patch.mjs'
 import {catalog, presets} from '../src/presets.mjs'
+import {movementCatalog, movementExample} from '../src/movement-bank.mjs'
+import {performanceState} from '../src/performance.mjs'
 
 const out = process.argv[2]
 writeFileSync(join(out,'Factory.h'), `#pragma once
@@ -18,14 +20,17 @@ struct Program {
     unsigned size;
     const unsigned char* bytes() const { return reinterpret_cast<const unsigned char*>(state); }
 };
-constexpr int FactoryCount = ${presets.length};
+constexpr int PatchCount = ${presets.length};
+constexpr int FactoryCount = PatchCount + ${movementCatalog.length};
 extern const Program programs[FactoryCount];
 }
 `)
 
-const rows = presets.map((patch,i) => {
-  const bytes = Buffer.from(encodePatch(patch))
-  const name = catalog[i]
+const group = {body:'Coupled bodies',phase:'Phase and feedback',grains:'Grain clouds'}
+const rows = [...catalog,...movementCatalog].map((entry,i) => {
+  const patch = i < presets.length
+  const bytes = Buffer.from(patch ? encodePatch(presets[i]) : performanceState(movementExample(i-presets.length)))
+  const name = patch ? entry : {...entry,group:group[entry.mode]}
   const labels = [name.name,name.group,name.mode].map(label=>JSON.stringify(label)).join(', ')
   const hex = bytes.toString('hex').match(/.{1,128}/g)
   const data = hex.map(line => '        "' + line.replace(/../g, x => '\\x' + x) + '"').join('\n')

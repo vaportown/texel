@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
-import {presets, readPreset, vstPreset} from '../index.mjs'
+import {movementCatalog, movementExample, performancePreset, presets, readPerformancePreset, readPreset, vstPreset} from '../index.mjs'
 
 const dir = process.argv[2] || 'dist/Presets'
 mkdirSync(dir, {recursive: true})
@@ -11,4 +11,10 @@ for (const p of presets) {
   writeFileSync(path, vstPreset(p))
   assert.deepEqual(readPreset(readFileSync(path)), p)
 }
-console.log('Wrote', presets.length, 'VST3 presets to', dir)
+for (const i of movementCatalog.keys()) {
+  const file = movementExample(i)
+  const path = join(dir, file.name + '.vstpreset')
+  writeFileSync(path, performancePreset(file))
+  assert.deepEqual(readPerformancePreset(readFileSync(path)), file)
+}
+console.log('Wrote', presets.length + movementCatalog.length, 'VST3 presets to', dir)

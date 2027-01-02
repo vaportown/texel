@@ -98,7 +98,7 @@ class Instrument final : public SingleComponentEffect, public Controls, public M
     std::atomic<int> playing{-1};
 
     // Only the audio thread touches this state during processing.
-    Engine engine;
+    HostEngine engine;
     uint32_t generation = 0;
     float values[HostParameters]{};
     unsigned keys[4]{};
@@ -121,11 +121,28 @@ class Instrument final : public SingleComponentEffect, public Controls, public M
         mailbox.publish(selected);
     }
 
+    bool loadProgram(std::vector<unsigned char> bytes) {
+        auto program = std::make_shared<Prepared>();
+        Patch patch{};
+        if (!program->load(std::move(bytes), patch)) return false;
+        const auto& saved = program->data.bytes;
+        selected.program = std::move(program);
+        selected.detail.size = 0;
+        load(patch, factoryIndex(saved.data(), unsigned(saved.size())));
+        return true;
+    }
+
     bool loadFactory(int index) {
         if (index < 0 || index >= FactoryCount) return false;
         const auto& program = programs[index];
+        if (index >= PatchCount) {
+            try {
+                return loadProgram({program.bytes(), program.bytes() + program.size});
+            } catch (const std::bad_alloc&) { return false; }
+        }
         Patch patch{};
         if (!decode(patch, program.bytes(), program.size, &selected.detail)) return false;
+        selected.program.reset();
         load(patch, index);
         return true;
     }
@@ -160,7 +177,8 @@ class Instrument final : public SingleComponentEffect, public Controls, public M
             generation = incoming->generation;
             // The mailbox keeps the reader slot immutable until the next
             // successful take. No allocation or state copy on this thread.
-            engine.setPatch(incoming->patch, &incoming->detail);
+            engine.setPatch(incoming->patch, &incoming->detail,
+                incoming->program ? incoming->program->player.get() : nullptr);
             if (strikeChanged) {
                 // Parameter ramps may have finished after the UI snapshot.
                 // Keep the audio thread's latest controls and MIDI expression.
@@ -226,7 +244,8 @@ class Instrument final : public SingleComponentEffect, public Controls, public M
     Display display() override {
         const auto& p = selected.patch;
         Display d{revision, selected.generation, p.name, p.envelope, p.root, p.duration,
-                  bank, playing.load(), &selected.detail, &captured, hardness, damping, {}};
+                  bank, playing.load(), &selected.detail, &captured, hardness, damping,
+                  selected.program ? int(selected.program->data.kind) : 0, {}};
         for (int i = 0; i < Parameters; ++i) d.values[i] = float(getParamNormalized(i));
         return d;
     }
@@ -394,15 +413,28 @@ public:
     tresult PLUGIN_API getState(IBStream* stream) override {
         auto patch = selected.patch;
         for (int i = 0; i < Parameters; ++i) patch.params[i] = float(getParamNormalized(i));
+        if (selected.program) {
+            try {
+                auto bytes = selected.program->save(patch);
+                return transfer(stream,bytes.data(),int32(bytes.size()),true) ? kResultOk : kResultFalse;
+            } catch (const std::bad_alloc&) { return kOutOfMemory; }
+        }
         const auto size = encode(patch, stateBuffer.data(), stateBuffer.size(), &selected.detail);
         if (!size) return kResultFalse;
         return transfer(stream, stateBuffer.data(), int32(size), true) ? kResultOk : kResultFalse;
     }
 
     tresult PLUGIN_API setState(IBStream* stream) override {
-        const auto size = readState(stream, stateBuffer);
+        std::vector<unsigned char> bytes;
+        unsigned size = 0;
         Patch patch{};
+        try {
+            size = readState(stream, stateBuffer, bytes);
+            if (!size) return kResultFalse;
+            if (!bytes.empty()) return loadProgram(std::move(bytes)) ? kResultOk : kResultFalse;
+        } catch (const std::bad_alloc&) { return kOutOfMemory; }
         if (!size || !decode(patch, stateBuffer.data(), size, &selected.detail)) return kResultFalse;
+        selected.program.reset();
         load(patch, factoryIndex(stateBuffer.data(), size));
         return kResultOk;
     }

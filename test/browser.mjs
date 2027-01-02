@@ -6,6 +6,7 @@ import {chromium, webkit} from 'playwright-core'
 import {pitchedTap,tap} from './tap.mjs'
 import {catalog, editStrike, encodeWav, presets, readPreset, readWav} from '../index.mjs'
 import {checkDials} from './dials.mjs'
+import {checkMaker} from './maker.mjs'
 
 const {registry, server} = createRequire(import.meta.url)('playwright-core/lib/coreBundle')
 async function launch(type) {
@@ -344,6 +345,8 @@ for (const type of [chromium, webkit]) {
     assert.equal(await page.getAttribute('#edited','aria-pressed'),'false')
     assert.deepEqual(errors, [])
     console.log('Offline fit, matched comparison, trim, playback, edit, export, and recovery passed.')
+    await checkMaker(page,type.name(),shots)
+    assert.deepEqual(errors, [])
   } finally {
     try { await context?.close() } finally { await browser.close() }
   }

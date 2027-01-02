@@ -2,7 +2,7 @@
 import './editor.js'
 import './wave.js'
 import {comparison} from './preview.mjs'
-import {connectEditor, design, exportWav, fitWithPreview, parameters, presets, readDesign, readPreset,
+import {connectEditor, connectMaker, design, exportWav, fitWithPreview, parameters, presets, readDesign, readPreset,
   readWav, validatePatch, vstPreset, canEditStrike, strikePreview} from '../index.mjs'
 import {selectionLimit} from '../src/patch.mjs'
 import {wavSource} from '../src/wav.mjs'
@@ -114,6 +114,21 @@ surface.addEventListener('texel-change',e => {
   if (job && phase === 1 && code !== 9 && code !== 10) cancel.click()
 },true)
 play.disabled = open.disabled = save.disabled = false
+const maker=connectMaker({workerURL,workletURL,onEdit(patch){
+  endJob()
+  removeAudio()
+  selected=-1
+  initial=patch
+  editor.load(initial)
+  message('Editing '+patch.name+'. Open Build instrument to return to your instrument.')
+}})
+get('maker').disabled=false
+get('maker').onclick=()=>{
+  endJob()
+  stopOriginal()
+  editor.stop()
+  maker.open({patch:editor.patch})
+}
 message('Choose a patch or open a WAV to fit up to 30 seconds.')
 play.onclick = () => editor.playing >= 0 ? editor.stop() : editor.play()
 open.onclick = () => file.click()
@@ -217,7 +232,7 @@ file.onchange = async () => {
   const signal = begin('Reading…')
   try {
     const wav = /\.wav$/i.test(input.name)
-    if (input.size > (wav ? 128 : 4)*1048576) throw Error('Open a patch up to 4 MiB or a WAV up to 128 MiB.')
+    if (input.size > (wav ? 128 : /\.vstpreset$/i.test(input.name)?23:4)*1048576) throw Error('Open a patch up to 4 MiB, a preset up to 23 MiB, or a WAV up to 128 MiB.')
     const data = new Uint8Array(await input.arrayBuffer())
     if (signal.aborted) return
     if (wav) {
@@ -236,11 +251,23 @@ file.onchange = async () => {
       return
     }
     let patch
-    if (/\.vstpreset$/i.test(input.name)) patch = readPreset(data)
+    if (/\.vstpreset$/i.test(input.name)) {
+      if(data.length>52 && new TextDecoder().decode(data.subarray(48,52))==='TXP1'){
+        await maker.open({patch:editor.patch,program:data})
+        message('Opened the editable instrument. Host automation stays in your session.')
+        return
+      }
+      patch = readPreset(data)
+    }
     else {
       let parsed
       try { parsed = JSON.parse(new TextDecoder().decode(data)) }
       catch { throw Error('Choose a Texel patch, design JSON, VST3 preset, or WAV.') }
+      if (parsed?.format==='TXI1'||parsed?.format==='TXM1'){
+        await maker.open({patch:editor.patch,program:data})
+        message('Use Build instrument to return to your instrument.')
+        return
+      }
       patch = parsed?.version === undefined ? design(parsed) : validatePatch(parsed)
     }
     removeAudio()

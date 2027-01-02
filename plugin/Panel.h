@@ -16,6 +16,7 @@ struct Display {
     const Detail* detail;
     const Detail* captured;
     float hardness, damping;
+    int performance;
     float values[Parameters];
 };
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "Texel.h"
+#include "Performance.h"
 #include "Factory.h"
 #include "pluginterfaces/base/ibstream.h"
 #include <array>
@@ -28,10 +29,15 @@ inline bool transfer(Steinberg::IBStream* stream, unsigned char* p, Steinberg::i
     return true;
 }
 
-inline unsigned readState(Steinberg::IBStream* stream, StateBuffer& buffer) {
+inline unsigned readState(Steinberg::IBStream* stream, StateBuffer& buffer, std::vector<unsigned char>& program) {
     if (!transfer(stream, buffer.data(), 8, false)) return 0;
     const auto size = binary::word(buffer.data() + 4);
-    if (size < PatchBytes || size > buffer.size() ||
+    if (binary::word(buffer.data()) == ProgramData::Magic) {
+        if (size < ProgramData::Header + 4 || size > ProgramData::Limit) return 0;
+        program.resize(size);
+        std::copy_n(buffer.data(), 8, program.data());
+        if (!transfer(stream,program.data()+8,Steinberg::int32(size-8),false)) return 0;
+    } else if (size < PatchBytes || size > buffer.size() ||
         !transfer(stream, buffer.data() + 8, Steinberg::int32(size - 8), false)) return 0;
     unsigned char extra;
     Steinberg::int32 n = 0;
@@ -43,8 +49,18 @@ inline unsigned readState(Steinberg::IBStream* stream, StateBuffer& buffer) {
 // A host can promote a compact program to TXL2 by automating a control.
 // All curves, including phases and band boundaries, must match.
 inline int factoryIndex(const unsigned char* state, unsigned size) {
+    if (size >= ProgramData::Header + 4 && binary::word(state) == ProgramData::Magic) {
+        // The 36 host parameters can change independently of the program.
+        for (int i = PatchCount; i < FactoryCount; ++i) {
+            const auto& p = programs[i];
+            if (size == p.size && !std::memcmp(state, p.bytes(), 112) &&
+                !std::memcmp(state + ProgramData::Header, p.bytes() + ProgramData::Header,
+                             size - ProgramData::Header - 4)) return i;
+        }
+        return -1;
+    }
     const unsigned extra = size > ExtendedBytes ? size - ExtendedBytes : 0;
-    for (int i = 0; i < FactoryCount; ++i) {
+    for (int i = 0; i < PatchCount; ++i) {
         const Program& p = programs[i];
         if (extra != (p.size > ExtendedBytes ? p.size - ExtendedBytes : 0)) continue;
         const auto* other = p.bytes();
@@ -58,6 +74,7 @@ inline int factoryIndex(const unsigned char* state, unsigned size) {
 struct Selection {
     Patch patch{};
     Detail detail{};
+    std::shared_ptr<Prepared> program;
     uint32_t generation = 0;
 };
 
@@ -73,6 +90,8 @@ class PatchMailbox {
 
 public:
     void publish(const Selection& s) {
+        // Acquire and release references on the control thread only.
+        slots[writer].program = s.program;
         slots[writer].patch = s.patch;
         slots[writer].detail.assign(s.detail);
         slots[writer].generation = s.generation;

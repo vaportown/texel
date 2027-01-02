@@ -28,6 +28,7 @@ using namespace Steinberg::Vst;
 using namespace texel;
 using texel::plugin::HostParameters;
 using texel::plugin::initial;
+using texel::plugin::ProgramData;
 
 #ifdef __APPLE__
 void checkPanel(IEditController* controller, IAudioProcessor* processor);
@@ -39,12 +40,16 @@ namespace {
 std::vector<unsigned char> state(IComponent* instance) {
     MemoryStream saved;
     REQUIRE(instance->getState(&saved) == kResultOk);
-    REQUIRE(saved.getSize() >= PatchBytes && saved.getSize() <= MaxPatchBytes);
+    REQUIRE(saved.getSize() >= 8 && saved.getSize() <= ProgramData::Limit);
     std::vector<unsigned char> bytes(size_t(saved.getSize()));
     std::memcpy(bytes.data(), saved.getData(), bytes.size());
     Patch patch{};
     Detail extra;
-    REQUIRE(decode(patch, bytes.data(), unsigned(bytes.size()), &extra));
+    if (binary::word(bytes.data()) == ProgramData::Magic) {
+        auto program = std::make_unique<ProgramData>();
+        program->bytes=bytes;
+        REQUIRE(program->parse(patch));
+    } else REQUIRE(decode(patch, bytes.data(), unsigned(bytes.size()), &extra));
     return bytes;
 }
 
@@ -425,14 +430,38 @@ void recallWhilePlaying(IComponent* instance, IAudioProcessor* processor) {
     std::cout << "Recalled " << FactoryCount << " patches while processing " << blocks << " blocks.\n";
 }
 
-void writeRender(const char* path, IAudioProcessor* processor, const Patch& patch) {
+void writeRender(const char* path, IAudioProcessor* processor, const Patch& patch, bool program) {
     std::vector<float> output;
     EventList first;
     event(first, true, 0, int(std::round(patch.root)), 1);
     Buffer audio;
-    for (int i = 0; i < 48000; i += block) {
-        const int count = std::min(block, 48000 - i);
-        audio.play(processor, count, i ? nullptr : &first);
+    const int frames = program ? 48000 * 5 : 48000;
+    for (int i = 0; i < frames; i += block) {
+        const int count = std::min(block, frames - i);
+        EventList more;
+        if (program) {
+            const int key = int(patch.root);
+            const int high = key > 123 ? key - 4 : key + 4;
+            const auto note = [&](int at, bool on, int pitch, int id, float velocity = 1.f) {
+                if (at < i || at >= i + count) return;
+                Event e{};
+                e.sampleOffset = at - i;
+                if(on) {
+                    e.type = Event::kNoteOnEvent;
+                    e.noteOn.pitch = int16(pitch); e.noteOn.velocity = velocity; e.noteOn.noteId = id;
+                } else {
+                    e.type = Event::kNoteOffEvent;
+                    e.noteOff.pitch = int16(pitch); e.noteOff.noteId = id;
+                }
+                REQUIRE(more.addEvent(e) == kResultOk);
+            };
+            note(55003,false,key,1);
+            note(64071,true,high,2,.57f);
+            note(89305,true,key,3,.81f);
+            note(109027,false,high,2);
+            note(158027,false,key,3);
+        }
+        audio.play(processor,count,i ? (program ? &more : nullptr) : &first);
         for (int j = 0; j < count; ++j) {
             output.push_back(audio.left[j]);
             output.push_back(audio.right[j]);
@@ -448,13 +477,29 @@ void writeRender(const char* path, IAudioProcessor* processor, const Patch& patc
 void loadPreset(const char* path, FUID id, IComponent* component, IEditController* controller) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const auto length = file.tellg();
-    REQUIRE(length >= 76 && length <= 1024 * 1024);
+    REQUIRE(length >= 76 && length <= ProgramData::Limit + 76);
     std::vector<char> bytes(static_cast<size_t>(length));
     file.seekg(0);
     REQUIRE(file.read(bytes.data(), length));
     MemoryStream input(bytes.data(), bytes.size());
     REQUIRE(PresetFile::loadPreset(&input, id, component, controller));
-    state(component);
+    const auto saved = state(component);
+    if (binary::word(saved.data()) != ProgramData::Magic) return;
+    // Reject inconsistent sizes and invalid control values even with a
+    // recomputed checksum, without dropping the selected performance.
+    for (int field : {8,20,32,36,40,112,256}) {
+        auto bad=saved;
+        binary::put(bad.data()+field,0xffffffff);
+        binary::put(bad.data()+bad.size()-4,binary::checksum(bad.data(),unsigned(bad.size())));
+        MemoryStream stream(bad.data(),bad.size());
+        REQUIRE(component->setState(&stream)!=kResultOk);
+        REQUIRE(state(component)==saved);
+    }
+    MemoryStream again;
+    REQUIRE(PresetFile::savePreset(&again,id,component,controller));
+    restore(component,compact(0));
+    REQUIRE(PresetFile::loadPreset(&again,id,component,controller));
+    REQUIRE(state(component)==saved);
 }
 
 void check(int argc, char** argv) {
@@ -501,6 +546,7 @@ void check(int argc, char** argv) {
     controllerValues(controller);
     badState(component);
     for (int i = 0; i < FactoryCount; ++i) recall(component, i);
+    recall(component, PatchCount - 1);
     checkDetails(component);
     MemoryStream preset;
     REQUIRE(PresetFile::savePreset(&preset, fuid, component, controller));
@@ -543,8 +589,10 @@ void check(int argc, char** argv) {
         auto bytes = state(component);
         Patch patch{};
         Detail extra;
-        REQUIRE(decode(patch, bytes.data(), unsigned(bytes.size()), &extra));
-        writeRender(output, processor, patch);
+        const bool program = binary::word(bytes.data()) == ProgramData::Magic;
+        if (program) patch.root = float(binary::word(bytes.data()+24));
+        else REQUIRE(decode(patch, bytes.data(), unsigned(bytes.size()), &extra));
+        writeRender(output,processor,patch,program);
     }
     if (editor) {
 #ifdef __APPLE__
