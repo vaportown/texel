@@ -15,7 +15,8 @@ export function keyboard($, options, notify, change) {
     timer,
     buffer,
     token = 0,
-    plan
+    plan,
+    controls
   let midi,
     keys = [],
     held = new Map(),
@@ -64,7 +65,7 @@ export function keyboard($, options, notify, change) {
     const ctx = audio()
     const resume = ctx.resume()
     if (!pending) {
-      const p = createTexel(ctx, { plan, workletURL: options.workletURL, destination: options.destination }).then(
+      const p = createTexel(ctx, { plan, controls, workletURL: options.workletURL, destination: options.destination }).then(
         (inst) => {
           if (pending !== p) {
             inst.dispose()
@@ -276,9 +277,10 @@ export function keyboard($, options, notify, change) {
     const start = Math.max(0, Math.min(key - 4, 119))
     return Array.from({ length: 9 }, (_, i) => start + i)
   }
-  function attach(next, key) {
+  function attach(next, key, mixer) {
     detach()
     plan = next
+    controls = mixer
     if (!next) {
       showKeys([])
       return

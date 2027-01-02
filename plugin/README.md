@@ -110,7 +110,7 @@ an optional system installer without installing either.
 ```sh
 bash plugin/package-mac.sh --local-dmg
 bash plugin/package-mac.sh --local
-(cd build/vst3 && shasum -a 256 -c Texel-0.4.0-macOS-local.dmg.sha256)
+(cd build/vst3 && shasum -a 256 -c Texel-0.4.1-macOS-local.dmg.sha256)
 node --test plugin/package-release.test.mjs
 ```
 
@@ -148,7 +148,7 @@ submits the image once, and waits up to 30 minutes. It checks the submission
 ID and SHA-256 against Apple's decision, staples a copy, validates the
 ticket, and asks Gatekeeper to assess the image. `--verify-dmg` checks the
 packaged copy again. After release review and a test on a separate Mac,
-distribute only `Texel-0.4.0-macOS.dmg` and its `.sha256` file.
+distribute only `Texel-0.4.1-macOS.dmg` and its `.sha256` file.
 
 To install, quit the audio host and open the disk image. In Finder, choose
 **Go > Go to Folder** and enter `~/Library/Audio/Plug-Ins/VST3/`. Create
@@ -179,7 +179,7 @@ Use the same commands without the `-dmg` suffix. Export
 the same team. The installer targets
 `/Library/Audio/Plug-Ins/VST3/Texel.vst3`. The script rejects installer
 scripts and relocation. Verify an upgrade on a disposable Mac before
-publishing `Texel-0.4.0-macOS.pkg` and its `.sha256` file.
+publishing `Texel-0.4.1-macOS.pkg` and its `.sha256` file.
 
 ## Build on Linux
 
