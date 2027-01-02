@@ -136,7 +136,7 @@ export function renderMovement(input, options = {}) {
     Number.isFinite(gate) && Number.isFinite(seconds) && gate > 0 && gate <= seconds && seconds <= 30,
     'duration'
   )
-  const engine = createMovementEngine(plan, sampleRate)
+  const engine = createMovementEngine(plan, sampleRate, options)
   const n = Math.round(sampleRate * seconds),
     cut = Math.round(sampleRate * gate)
   check(cut > 0, 'gate')

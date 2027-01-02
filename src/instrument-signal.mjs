@@ -223,8 +223,9 @@ export function spectralBlend(clips, weights) {
 // One loop per key and repeat. Velocity layers share the same clock. Find
 // the body they have in common, then match both stereo channels at the seam.
 // Preparation runs outside the worklet. A gate never scans for a loop.
-export function loopRegion(row, key) {
+export function loopRegion(row, key, sustain) {
   const hop = 240
+  const period = rate / (440 * 2 ** ((key - 69) / 12))
   const profile = new Float64Array(frames / hop).fill(1)
   for (const { audio } of row) {
     const level = new Float64Array(profile.length)
@@ -245,24 +246,33 @@ export function loopRegion(row, key) {
         last = i + 1
       }
     }
-    if (last - first >= 6) break
+    if (last - first >= 6 && (last - first) * hop >= 1.6 * period) break
   }
   const span = Math.max(2, last - first) * hop
-  const end = Math.min(frames - 128, first * hop + Math.floor(0.79 * span))
   const distance = Math.min(18000, Math.max(160, Math.floor(0.28 * span)))
-  const fade = Math.max(64, Math.floor(0.53 * distance))
-  const period = rate / (440 * 2 ** ((key - 69) / 12))
-  const width = Math.min(900, Math.ceil(period * 0.7), Math.floor(distance * 0.25))
-  const target = clamp(
-    Math.round(period * Math.max(1, Math.round(distance / period))),
-    distance - width,
-    distance + width
-  )
+  // A short bass recording may contain only one or two complete periods.
+  // Centre the search on a whole number of periods. With too little overlap
+  // to measure the seam reliably, use the supplied pitch for one cycle.
+  const target = Math.max(128, Math.round(period * Math.max(1, Math.round(distance / period))))
+  const tight = span < 1.85 * period
+  const fade = Math.min(target, Math.max(48, Math.min(Math.floor(0.53 * distance), span - target - 64)))
+  const end = Math.min(frames - 128, first * hop + Math.max(Math.floor(0.79 * span), target + fade + 48))
+  if (end > last * hop || end - target - fade < first * hop) {
+    if (sustain) throw new RangeError('Keep a longer take on key ' + key + ' or turn off sustain.')
+    // A one-shot has no loop. Point its unused marker into the tail in case
+    // the host later requests a loop on a take shorter than one period.
+    return { end: frames - 128, jump: 12000, fade: 6000 }
+  }
+  const width = tight ? 0 : Math.min(900, Math.ceil(period * 0.7), Math.floor(target * 0.25))
   const begin = end - fade
   let score = -Infinity,
-    jump = distance
+    jump = target
   const stride = Math.max(1, Math.floor(fade / 384))
-  for (let lag = Math.max(128, distance - width); lag <= Math.min(begin, distance + width); lag++) {
+  for (
+    let lag = Math.max(128, fade, target - width);
+    lag <= Math.min(begin - first * hop, target + width);
+    lag++
+  ) {
     let similarity = 0
     for (const z of row) {
       let dot = 0,
@@ -316,5 +326,19 @@ export function holdLevel(audio, { end, jump, fade }, key) {
     const gain = 1 + (correction - 1) * mix * mix * (3 - 2 * mix)
     l[i] *= gain
     r[i] *= gain
+  }
+  // Include the exact crossfade in each channel's mean. An asymmetric
+  // attack or partial cycle must not turn into a persistent DC signal.
+  for (const c of audio) {
+    let sum = 0
+    for (let i = end - jump; i < end; i++) {
+      const x = clamp(1 - (end - i) / fade)
+      sum += x > 0 ? c[i] + x * x * (3 - 2 * x) * (c[i - jump] - c[i]) : c[i]
+    }
+    const dc = sum / jump
+    for (let i = Math.max(0, Math.floor(start - ramp)); i < Math.min(frames, end + ramp); i++) {
+      const x = clamp(1 - Math.max(start - i, i - end, 0) / ramp)
+      c[i] -= dc * x * x * (3 - 2 * x)
+    }
   }
 }

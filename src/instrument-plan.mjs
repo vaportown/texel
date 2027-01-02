@@ -138,7 +138,7 @@ export function prepareInstrument(input, options = {}) {
   for (let variant = 0; variant < repeats; ++variant) {
     for (const key of keys) {
       const row = compile(sourceKeys, takes, key, bank, variant)
-      const loop = loopRegion(row, key)
+      const loop = loopRegion(row, key, bank.sustain)
       for (const item of row) {
         item.loop = loop
         if (bank.sustain) {
@@ -226,7 +226,7 @@ export function renderInstrument(file, options = {}) {
     seconds: duration = seconds,
     gate = duration,
   } = options
-  const engine = createInstrumentEngine(plan, sampleRate)
+  const engine = createInstrumentEngine(plan, sampleRate, options)
   const n = Math.round(sampleRate * duration),
     cut = Math.round(sampleRate * gate)
   if (

@@ -288,7 +288,7 @@ export function validateInstrument(input: unknown): InstrumentFile
 export function readInstrument(bytes: Uint8Array): InstrumentFile
 export function prepareInstrument(input: InstrumentFile, options?: {onProgress?: (key: number, variant: number) => void}): InstrumentPlan
 export function instrumentNote(plan: InstrumentPlan, note: InstrumentNote): Stereo
-export function renderInstrument(file: InstrumentFile | InstrumentPlan, options?: RenderOptions & {repeat?: number}): Stereo
+export function renderInstrument(file: InstrumentFile | InstrumentPlan, options?: RenderOptions & PerformanceControls & {repeat?: number}): Stereo
 export function instrumentPreset(plan: InstrumentPlan, note: InstrumentNote): Uint8Array
 export function instrumentRack(plan: InstrumentPlan, options?: {repeat?: number, onProgress?: (count: number, total: number) => void}): InstrumentRack
 export interface LayerEngine extends Omit<Engine,'set'|'setPatch'> {
@@ -332,8 +332,8 @@ export function validateMovement(input: unknown): MovementFile
 export function readMovement(bytes: Uint8Array): MovementFile
 export function prepareMovement(input: MovementFile, sampleRate?: number): MovementPlan
 export function createMovementEngine(plan: MovementPlan, sampleRate?: number, controls?: PerformanceControls): MovementEngine
-export function renderMovement(input: MovementFile | MovementPlan, options?: RenderOptions): Stereo
-export function movementPreset(input: MovementFile | MovementPlan, options?: RenderOptions): Uint8Array
+export function renderMovement(input: MovementFile | MovementPlan, options?: RenderOptions & PerformanceControls): Stereo
+export function movementPreset(input: MovementFile | MovementPlan, options?: RenderOptions & PerformanceControls): Uint8Array
 
 export type PlayableFile = InstrumentFile | MovementFile
 export interface MakerOptions extends Pick<PlayerOptions,'destination'|'workletURL'> {
@@ -353,9 +353,11 @@ export interface MakerConnection {
   dispose(): void
 }
 export function connectMaker(options?: MakerOptions): MakerConnection
-export interface PerformanceOptions {onProgress?: (key: number, variant: number) => void}
+export interface PerformanceOptions extends PerformanceControls {onProgress?: (key: number, variant: number) => void}
 export function performanceState(input: PlayableFile, options?: PerformanceOptions): Uint8Array
 export function performancePreset(input: PlayableFile, options?: PerformanceOptions): Uint8Array
 export function readPerformancePreset(bytes: Uint8Array): PlayableFile
+/** Read the editable file plus Color and Motion, before host automation. */
+export function readPerformanceProgram(bytes: Uint8Array): {program: PlayableFile, controls: Required<PerformanceControls>}
 /** Checks the component signature. An invalid VST3 container throws. */
 export function isPerformancePreset(bytes: Uint8Array): boolean

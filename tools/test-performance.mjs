@@ -29,5 +29,9 @@ const recorded = (n, f, velocity = 112) => ({
 })
 for (const n of [1920, 12000, 28800, 60000])
   exercise(fitInstrument([recorded(n, 437.25)], { method: 'sample', sustain: true }))
+for (const key of [21, 33, 48]) {
+  const source = recorded(key === 21 ? 3840 : 1920, 440 * 2 ** ((key - 69) / 12))
+  exercise(fitInstrument([{ ...source, key }], { method: 'sample', sustain: true }))
+}
 exercise(fitInstrument([recorded(12000, 260, 36), recorded(12000, 780)], { method: 'sample', blend: false }))
 console.log('Program state, expression, sample rate limits, and voice replacement passed.')

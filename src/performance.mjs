@@ -23,13 +23,17 @@ function levels(data, at, pair, scale) {
     }
   return at
 }
-export function performanceState(input, { onProgress } = {}) {
-  const motion = input?.format === 'TXM1'
-  const file = motion ? validateMovement(input) : validateInstrument(input)
-  const plan = motion ? prepareMovement(file, 48000) : prepareInstrument(file, { onProgress })
-  return packPerformance(file, plan)
+export function performanceState(input, { onProgress, color, motion } = {}) {
+  const moving = input?.format === 'TXM1'
+  const file = moving ? validateMovement(input) : validateInstrument(input)
+  const plan = moving ? prepareMovement(file, 48000) : prepareInstrument(file, { onProgress })
+  return packPerformance(file, plan, { color, motion })
 }
-export function packPerformance(file, plan) {
+function macros(color, motion) {
+  check([color, motion].every((value) => Number.isFinite(value) && value >= 0 && value <= 1))
+  return { color, motion }
+}
+export function packPerformance(file, plan, { color = 0.5, motion = 0.5 } = {}) {
   const json = new TextEncoder().encode(JSON.stringify(file))
   const kind = types.indexOf(file.mode ?? file.kind)
   const { points = [], zones = [], controls = [0, 0, 0, 0], audio = [], state = new Uint8Array() } = plan
@@ -67,13 +71,12 @@ export function packPerformance(file, plan) {
   const params = {
     level: 0.7,
     tune: 0.5,
-    color: 0.5,
-    motion: 0.5,
     time: 0.5,
     width: 0.5,
     noise: 0.5,
     mode: kind === 2 ? 0 : 0.5,
     ...defaults,
+    ...macros(color, motion),
     loop: Number(kind > 2 || plan.sustain),
   }
   parameters.forEach((key, i) => v.setFloat32(112 + 4 * i, params[key], true))
@@ -117,6 +120,9 @@ export function isPerformancePreset(bytes) {
   )
 }
 export function readPerformancePreset(bytes) {
+  return readPerformanceProgram(bytes).program
+}
+export function readPerformanceProgram(bytes) {
   const state = unwrapState(bytes, limit + 1024 * 1024)
   check(state.length >= header + 4 && state.length <= limit)
   const v = new DataView(state.buffer, state.byteOffset, state.byteLength)
@@ -129,5 +135,6 @@ export function readPerformancePreset(bytes) {
   const raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(json))
   const file = kind >= 3 ? validateMovement(raw) : validateInstrument(raw)
   check((file.mode ?? file.kind) === types[kind])
-  return file
+  const value = (key) => v.getFloat32(112 + 4 * parameters.indexOf(key), true)
+  return { program: file, controls: macros(value('color'), value('motion')) }
 }

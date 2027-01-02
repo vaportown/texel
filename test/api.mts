@@ -87,6 +87,7 @@ extendPatch(p,{mode:.5})
 design({controls:{dampening:.5}})
 
 import {movement, prepareMovement, createMovementEngine, renderMovement, fitInstrument, instrumentRack,
+  performancePreset, readPerformanceProgram,
   instrumentNote, instrumentPreset, prepareInstrument, createInstrumentEngine, fitAlternatives, connectMaker} from '@vaportown/texel'
 const gesture = movement({mode:'body', sources:[p], points:[[0,.5,.3],[1,.8,.3]]})
 const motionPlan = prepareMovement(gesture,48000)
@@ -94,6 +95,8 @@ const movementVoice = createMovementEngine(motionPlan)
 movementVoice.move(.1,.2)
 movementVoice.follow()
 const gestureAudio: Stereo = renderMovement(gesture)
+const program = readPerformanceProgram(performancePreset(gesture,{color:.2,motion:.9}))
+const speed: number = program.controls.motion
 const take = {key:65,velocity:92,channels:gestureAudio,sampleRate:48000}
 const fittedPlan = prepareInstrument(fitInstrument([take]))
 const fittedVoice = createInstrumentEngine(fittedPlan)

@@ -20,6 +20,22 @@ import {
   readInstrumentTake,
 } from '../index.mjs'
 
+import { trialOrder } from '../src/maker-trial.mjs'
+
+test('blind three-way trials reject index three and reach all six orders once', () => {
+  const inputs = ['one', 'two', 'three']
+  const results = new Set()
+  for (const a of [0, 1, 2]) {
+    for (const b of [0, 1]) {
+      const sequence = [0xffffffff, a, b]
+      results.add(trialOrder(inputs, () => sequence.shift()).join())
+      assert.equal(sequence.length, 0)
+    }
+  }
+  assert.equal(results.size, 6)
+  assert.deepEqual(inputs, ['one', 'two', 'three'])
+})
+
 function pluck(key, strength, brightness = 0.24, rate = 24000) {
   const f = 440 * 2 ** ((key - 69) / 12)
   const a = Float32Array.from({ length: rate * 0.42 }, (_, i) => {
@@ -285,6 +301,43 @@ for (const duration of [0.04, 0.25, 0.6, 1.25])
       assert(!player.active())
     }
   })
+for (const [key, seconds] of [
+  [21, 0.08],
+  [33, 0.04],
+  [48, 0.04],
+  [55, 0.04],
+  [69, 0.04],
+]) {
+  test('a short sustained key ' + key + ' keeps its pitch and has no steady offset', () => {
+    const hz = 440 * 2 ** ((key - 69) / 12)
+    const source = { ...steady(seconds, hz), key }
+    const file = fitInstrument([source], { method: 'sample', sustain: true })
+    const plan = prepareInstrument(file)
+    const voice = createInstrumentEngine(plan)
+    voice.on(key, 1)
+    const l = new Float32Array(57600)
+    voice.process(l, l.slice())
+    const { jump } = plan.zones[0].loop
+    // Measure over complete cycles. Half a bass cycle can bias a 1 s window.
+    const tail = l.subarray(-jump * Math.floor(48000 / jump))
+    const crossings = []
+    let sum = 0
+    for (let i = 0; i < tail.length; i++) {
+      if (i && tail[i - 1] < 0 && tail[i] >= 0) crossings.push(i)
+      sum += tail[i]
+    }
+    assert(Math.abs(sum / tail.length) < 0.00001, 'DC ' + sum / tail.length)
+    const frequency = (48000 * (crossings.length - 1)) / (crossings.at(-1) - crossings[0])
+    assert(Math.abs(1200 * Math.log2(frequency / hz)) < 8, frequency + ' vs ' + hz)
+    assert(power(tail) > 0.0001)
+  })
+}
+test('a take shorter than one bass cycle can play once but cannot be sustained', () => {
+  const source = { ...steady(0.04, 16.35), key: 12 }
+  const file = fitInstrument([source], { method: 'sample' })
+  assert(prepareInstrument(file).zones[0].level > 0)
+  assert.throws(() => prepareInstrument({ ...file, sustain: true }), /longer take on key 12/)
+})
 test('a lifted key on the pedal is replaced before the oldest held note', () => {
   const player = createInstrumentEngine(
     prepareInstrument(fitInstrument([steady(1.25)], { method: 'sample', sustain: true }))

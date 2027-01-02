@@ -1,4 +1,18 @@
 // SPDX-License-Identifier: MIT
+// Draw from the next power of two and discard unused indices. Three-way
+// listening trials give each alternative exactly the same chance to lead.
+export function trialOrder(choices, random = () => crypto.getRandomValues(new Uint32Array(1))[0]) {
+  const order = [...choices]
+  for (let i = order.length - 1; i > 0; i--) {
+    const mask = 0xffffffff >>> Math.clz32(i)
+    let other
+    do other = (random() & mask) >>> 0
+    while (other > i)
+    ;[order[i], order[other]] = [order[other], order[i]]
+  }
+  return order
+}
+
 export function listening($, player, edit) {
   const box = $('trial'),
     players = $('players'),
@@ -18,11 +32,7 @@ export function listening($, player, edit) {
     player.stop()
     clear()
     box.hidden = false
-    const order = [...choices]
-    for (let i = order.length - 1; i > 0; i--) {
-      const other = Math.floor((crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296) * (i + 1))
-      ;[order[i], order[other]] = [order[other], order[i]]
-    }
+    const order = trialOrder(choices)
     const label = (i) => String.fromCharCode(65 + i)
     const listen = (text, audio) =>
       button(players, text, (node) => {

@@ -32,7 +32,7 @@ In the Texel 0.4.0 browser editor, choose **Build instrument**. In **Movement**,
 
 1. In **Keys**, choose **Build** to try the example. For your own sound, use **Add WAVs** to replace the example with up to six isolated notes. Use mono or stereo WAVs up to four seconds each. Texel locates the onset and uses up to 1.25 seconds from each take.
 2. Check the suggested MIDI keys. Give each key the same velocity layers within a technique. For example, use keys 60 and 64 at velocities 36 and 112. Keep the keys within one octave. **Kit** allows independent keys and velocities.
-3. Give repeated takes the same key and velocity and enable **Vary repeats**. Select the **Technique** to play. Choose **Build**, then play at different velocities. **Blend layers** interpolates the spectrum between recordings. **Sustain** loops the body of a pitched note. Keys and kits play up to 12 voices.
+3. Give repeated takes the same key and velocity and enable **Vary repeats**. Select the **Technique** to play. Choose **Build**, then play at different velocities. **Blend layers** interpolates the spectrum between recordings. **Sustain** loops the body of a pitched note. Give a low note several full cycles to find a loop, or turn off **Sustain** for a short attack. Keys and kits play up to 12 voices.
 4. Choose **Find three fits** to compare three editable single patches for the selected take. To test the mapped instrument, use **Add reference** with a separate take at the pitch and velocity you want to test. Try **Compare** against the sampler. A sample can retain an attack that a fit misses.
 
 **Detailed fit** and **Compact fit** save models. **Hybrid** includes recorded attacks. Set their duration or share a byte budget across takes using the priority values. **Sampler** keeps the audio of the prepared notes. Listen to the choice before sharing it.
@@ -40,6 +40,8 @@ In the Texel 0.4.0 browser editor, choose **Build instrument**. In **Movement**,
 ### Save the result
 
 **Playable instrument** saves editable JSON for a keyboard or kit (TXI1) or movement (TXM1). **Full instrument** saves a VST3 preset (TXP1) for Texel 0.4.0 or later. It includes the builder data and prepared layers or synthesis sources. A host saves its parameter changes with the session. Reopening the preset in the builder restores the instrument before host automation. For older hosts running Texel 0.3.0, use **One layer** on a fitted instrument or **Freeze gesture** on a movement. Both produce one TXL2 sound.
+
+In JavaScript, pass `{color, motion}` to `performancePreset` to save these two track controls. Read them alongside the editable file with `readPerformanceProgram`. The CLI applies them when rendering a full preset. An instrument JSON file stores the builder settings alone.
 
 Render a movement from a checkout with Node.js 22 or later.
 

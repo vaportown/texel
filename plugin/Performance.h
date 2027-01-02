@@ -452,7 +452,7 @@ class Performance {
                         }
                         v.out = v.layer.tick(rate, p, key, delta, touch, wheelValue, v.releasing);
                     }
-                    const double gain = v.gesture.amplitude(p[SustainLevel], v.releasing) *
+                    const double gain = double(v.gesture.amplitude(p[SustainLevel], v.releasing)) *
                                         (p[Level] <= .7f ? p[Level] / .7f : 1 + (p[Level] - .7f) / .3f);
                     v.gesture.advance(p, 1 / rate);
                     const double side = (v.out.l - v.out.r) * (p[Width] - .5);

@@ -9,6 +9,9 @@ import {
   createMovementEngine,
   renderMovement,
   movementPreset,
+  performancePreset,
+  readPerformancePreset,
+  readPerformanceProgram,
   readPreset,
   presets,
 } from '../index.mjs'
@@ -21,6 +24,19 @@ const peak = (a) => a.reduce((m, x) => Math.max(m, Math.abs(x)), 0)
 const rms = (a) => Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length)
 const distance = (a, b) => rms(a.map((x, i) => x - b[i])) / rms(a)
 
+test('a host round trip keeps the editable movement separate from its track controls', () => {
+  const program = movement()
+  const controls = { color: 0.25, motion: 0.75 }
+  const bytes = performancePreset(program, controls)
+  assert.deepEqual(readPerformanceProgram(bytes), { program, controls })
+  assert.deepEqual(readPerformancePreset(bytes), program)
+  assert.throws(() => performancePreset(program, { motion: NaN }))
+  assert.throws(() => performancePreset(program, { color: 1.05 }))
+  assert.notDeepEqual(
+    renderMovement(program, { gate: 0.2, seconds: 0.25, ...controls })[0],
+    renderMovement(program, { gate: 0.2, seconds: 0.25 })[0]
+  )
+})
 test('a movement keeps its path, sources, tuning and seed in a bounded, data-only file', () => {
   for (const mode of modes) {
     const file = movement({ mode })

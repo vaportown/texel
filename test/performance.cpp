@@ -42,7 +42,7 @@ int main() {
         engine.render(l, r, 509);
         for (int i = 0; i < 509; i++)
             if (n + i >= 1000 && n + i < 28000)
-                power += l[i] * l[i];
+                power += double(l[i]) * l[i];
     }
     std::cout << power / 27000 << "\n";
     const auto& data = prepared->data;
@@ -76,23 +76,37 @@ int main() {
     }
     if (data.flags & 2) {
         engine.setPatch(patch, 48000);
+        const int root = int(data.root);
         engine.set(Glide, 1);
-        engine.on(69, 1, 0);
+        engine.on(root, 1, 0);
         const auto held = play(144000);
+        if (root < 69) {
+            const unsigned loop = data.layers[0].jump;
+            const unsigned span = (96000 / loop) * loop;
+            double sum = 0;
+            int crossings = 0;
+            for (unsigned i = unsigned(held.size()) - span; i < held.size(); ++i) {
+                sum += held[i];
+                crossings += held[i] > 0 && held[i - 1] <= 0;
+            }
+            assert(std::abs(sum / span) < .0001);
+            const double pitch = 440 * std::exp2((root - 69) / 12.);
+            assert(std::abs(crossings * 48000. / span / pitch - 1) < .005);
+        }
         for (unsigned i = 960; i + 1440 <= held.size(); i += 1440) {
             float energy = 0;
             for (unsigned j = 0; j < 1440; ++j)
                 energy += held[i + j] * held[i + j];
             assert(energy > .5f);
         }
-        engine.off(69, 0);
+        engine.off(root, 0);
         play(24000);
         engine.on(48, 1, 1);
         play(5000);
         engine.off(48, 1);
         play(89600);
         assert(!engine.active());
-        engine.on(69, 1, 2);
+        engine.on(root, 1, 2);
         const auto fresh = play(5120);
         assert(std::equal(fresh.begin(), fresh.end(), held.begin()));
     }
